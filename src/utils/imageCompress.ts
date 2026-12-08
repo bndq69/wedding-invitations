@@ -20,13 +20,23 @@ export async function compressImageFile(
 export async function compressDataUrl(
   src: string,
   maxWidth = 1280,
-  quality = 0.78
+  quality = 0.78,
+  timeoutMs = 5000
 ): Promise<string> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = 'anonymous';
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('Failed to load image for compression'));
+    const timer = setTimeout(() => {
+      reject(new Error('Image load timed out'));
+    }, timeoutMs);
+    image.onload = () => {
+      clearTimeout(timer);
+      resolve(image);
+    };
+    image.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error('Failed to load image for compression'));
+    };
     image.src = src;
   });
 

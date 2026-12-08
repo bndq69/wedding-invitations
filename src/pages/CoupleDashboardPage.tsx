@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -11,10 +11,12 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Heart,
   Trash2,
   Users,
 } from 'lucide-react';
 import { useLanguage } from '../contexts/LanguageContext';
+import { DEMO_EVENT, DEMO_PHOTOS, DEMO_RSVPS, DEMO_WISHES } from '../data/demoEvent';
 import { auth } from '../lib/firebase';
 import {
   deleteWish,
@@ -24,21 +26,29 @@ import {
   getEventRsvps,
   toggleWishHidden,
 } from '../services/weddingService';
-import type { RsvpEntry, WeddingEvent, WeddingPhoto, WishEntry } from '../types/wedding';
+import { THEMES } from '../themes/themes';
+import type { RsvpEntry, ThemeId, WeddingEvent, WeddingPhoto, WishEntry } from '../types/wedding';
 import { downloadCsvFile } from '../utils/csvExport';
 import { downloadOfflineHtmlSnapshot } from '../utils/offlineSnapshot';
 
-export const CoupleDashboardPage: React.FC = () => {
+export const CoupleDashboardPage: React.FC<{ isDemo?: boolean }> = ({ isDemo = false }) => {
   const { slug = '' } = useParams();
+  const [searchParams] = useSearchParams();
   const { lang, toggleLang, t } = useLanguage();
 
-  const [loadingEvent, setLoadingEvent] = useState(true);
-  const [wedding, setWedding] = useState<WeddingEvent | null>(null);
-  const [photos, setPhotos] = useState<WeddingPhoto[]>([]);
-  const [rsvps, setRsvps] = useState<RsvpEntry[]>([]);
-  const [wishes, setWishes] = useState<WishEntry[]>([]);
+  const demoThemeParam = searchParams.get('theme') as ThemeId | null;
+  const resolvedDemoTheme: ThemeId =
+    demoThemeParam && THEMES[demoThemeParam] ? demoThemeParam : DEMO_EVENT.theme;
 
-  const [isAuthorized, setIsAuthorized] = useState(false);
+  const [loadingEvent, setLoadingEvent] = useState(!isDemo);
+  const [wedding, setWedding] = useState<WeddingEvent | null>(
+    isDemo ? { ...DEMO_EVENT, theme: resolvedDemoTheme } : null
+  );
+  const [photos, setPhotos] = useState<WeddingPhoto[]>(isDemo ? DEMO_PHOTOS : []);
+  const [rsvps, setRsvps] = useState<RsvpEntry[]>(isDemo ? DEMO_RSVPS : []);
+  const [wishes, setWishes] = useState<WishEntry[]>(isDemo ? DEMO_WISHES : []);
+
+  const [isAuthorized, setIsAuthorized] = useState(isDemo);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
@@ -56,6 +66,15 @@ export const CoupleDashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (isDemo) {
+      setWedding({ ...DEMO_EVENT, theme: resolvedDemoTheme });
+      setPhotos(DEMO_PHOTOS);
+      setRsvps(DEMO_RSVPS);
+      setWishes(DEMO_WISHES);
+      setIsAuthorized(true);
+      setLoadingEvent(false);
+      return;
+    }
     let active = true;
     async function init() {
       setLoadingEvent(true);
@@ -71,10 +90,10 @@ export const CoupleDashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [slug]);
+  }, [slug, isDemo, resolvedDemoTheme]);
 
   useEffect(() => {
-    if (!wedding) return;
+    if (isDemo || !wedding) return;
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (user && wedding.coupleAuthEmail && user.email === wedding.coupleAuthEmail) {
         setIsAuthorized(true);
@@ -84,7 +103,7 @@ export const CoupleDashboardPage: React.FC = () => {
       }
     });
     return () => unsub();
-  }, [wedding, loadProtectedData]);
+  }, [wedding, loadProtectedData, isDemo]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,19 +124,24 @@ export const CoupleDashboardPage: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    if (isDemo) return;
     await signOut(auth);
     setIsAuthorized(false);
   };
 
   const handleToggleWish = async (wish: WishEntry) => {
-    await toggleWishHidden(slug, wish.id, !wish.hidden);
+    if (!isDemo) {
+      await toggleWishHidden(slug, wish.id, !wish.hidden);
+    }
     setWishes((prev) =>
       prev.map((w) => (w.id === wish.id ? { ...w, hidden: !w.hidden } : w))
     );
   };
 
   const handleDeleteWish = async (wishId: string) => {
-    await deleteWish(slug, wishId);
+    if (!isDemo) {
+      await deleteWish(slug, wishId);
+    }
     setWishes((prev) => prev.filter((w) => w.id !== wishId));
   };
 
@@ -235,7 +259,7 @@ export const CoupleDashboardPage: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              to={`/${wedding.slug}`}
+              to={isDemo ? '/' : `/${wedding.slug}`}
               className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
             >
               {t.backToInvitation}
@@ -248,19 +272,32 @@ export const CoupleDashboardPage: React.FC = () => {
               <Globe className="w-3.5 h-3.5" />
               <span>{lang === 'ar' ? 'EN' : 'عربي'}</span>
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{t.logout}</span>
-            </button>
+            {!isDemo && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-3 py-2 rounded-xl bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{t.logout}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
+        {isDemo && (
+          <div className="rounded-xl bg-amber-400/15 border border-amber-400/35 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-amber-200">
+            <Heart className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? 'نموذج توضيحي للوحة العرسان — يمكنكم تجربة متابعة الحضور، إدارة التهاني، تصدير Excel، وحفظ نسخة الذكرى.'
+                : 'Sample Couple Dashboard — try viewing RSVPs, moderating wishes, exporting Excel, and saving the keepsake card.'}
+            </span>
+          </div>
+        )}
+
         {/* Export Action Bar */}
         <div className="flex flex-col sm:flex-row gap-3">
           <button
@@ -328,7 +365,9 @@ export const CoupleDashboardPage: React.FC = () => {
                 ) : (
                   rsvps.map((r) => (
                     <tr key={r.id} className="hover:bg-white/5">
-                      <td className="py-3 px-4 font-semibold">{r.guestName}</td>
+                      <td dir="auto" className="py-3 px-4 font-semibold">
+                        {r.guestName}
+                      </td>
                       <td className="py-3 px-4">
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${
@@ -341,7 +380,9 @@ export const CoupleDashboardPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3 px-4">{r.attendance === 'attending' ? r.companions : 0}</td>
-                      <td className="py-3 px-4 text-slate-300">{r.note || '—'}</td>
+                      <td dir="auto" className="py-3 px-4 text-slate-300">
+                        {r.note || '—'}
+                      </td>
                     </tr>
                   ))
                 )}
@@ -364,14 +405,18 @@ export const CoupleDashboardPage: React.FC = () => {
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-amber-300 text-sm">{w.guestName}</span>
+                      <span dir="auto" className="font-bold text-amber-300 text-sm">
+                        {w.guestName}
+                      </span>
                       {w.hidden && (
                         <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px]">
                           {t.hiddenBadge}
                         </span>
                       )}
                     </div>
-                    <p className="text-sm text-slate-200 whitespace-pre-line">{w.message}</p>
+                    <p dir="auto" className="text-sm text-slate-200 whitespace-pre-line">
+                      {w.message}
+                    </p>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">

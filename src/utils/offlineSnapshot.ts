@@ -76,8 +76,8 @@ export async function buildOfflineHtmlSnapshot(
       ? visibleWishes
           .map(
             (w) => `<div class="wish-card">
-              <div class="wish-author">${escapeHtml(w.guestName)}</div>
-              <p class="wish-msg">${escapeHtml(w.message)}</p>
+              <div class="wish-author" dir="auto">${escapeHtml(w.guestName)}</div>
+              <p class="wish-msg" dir="auto">${escapeHtml(w.message)}</p>
             </div>`
           )
           .join('')
@@ -206,7 +206,7 @@ export async function buildOfflineHtmlSnapshot(
     </section>
 
     <footer class="footer">
-      Offline Keepsake Snapshot · ${escapeHtml(groom)} &amp; ${escapeHtml(bride)}
+      ${escapeHtml(t.weddingOf)} · ${escapeHtml(groom)} &amp; ${escapeHtml(bride)}
     </footer>
   </main>
 </body>

@@ -1,9 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import type { ThemeConfig } from '../../themes/themes';
 import type { WeddingPhoto } from '../../types/wedding';
-import { ThemeDivider } from '../Ornaments';
+import { getSectionCardStyle, ThemeDivider } from '../Ornaments';
+
+function getGalleryGridClass(count: number): string {
+  if (count === 1) return 'grid-cols-1 max-w-sm mx-auto';
+  if (count === 2) return 'grid-cols-2 max-w-xl mx-auto';
+  if (count === 4 || count >= 7) return 'grid-cols-2 sm:grid-cols-4';
+  return 'grid-cols-2 sm:grid-cols-3';
+}
 
 export const GallerySection: React.FC<{
   photos: WeddingPhoto[];
@@ -11,6 +18,21 @@ export const GallerySection: React.FC<{
 }> = ({ photos, theme }) => {
   const { lang, t } = useLanguage();
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (activeIdx === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveIdx(null);
+      } else if (e.key === 'ArrowLeft' && photos.length > 1) {
+        setActiveIdx((prev) => (prev === null ? null : (prev - 1 + photos.length) % photos.length));
+      } else if (e.key === 'ArrowRight' && photos.length > 1) {
+        setActiveIdx((prev) => (prev === null ? null : (prev + 1) % photos.length));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeIdx, photos.length]);
 
   if (photos.length === 0) return null;
 
@@ -27,8 +49,8 @@ export const GallerySection: React.FC<{
 
   return (
     <section
-      className="rounded-2xl p-6 sm:p-8 border text-center"
-      style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+      className="p-6 sm:p-8 border text-center"
+      style={getSectionCardStyle(theme)}
     >
       <h2
         className="text-2xl sm:text-3xl font-bold"
@@ -38,7 +60,7 @@ export const GallerySection: React.FC<{
       </h2>
       <ThemeDivider theme={theme} />
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mt-4">
+      <div className={`grid ${getGalleryGridClass(photos.length)} gap-3 mt-4`}>
         {photos.map((photo, idx) => (
           <button
             key={photo.id}

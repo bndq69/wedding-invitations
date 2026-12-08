@@ -60,9 +60,14 @@ describe('Calendar Utilities', () => {
 
 describe('Offline HTML Snapshot', () => {
   it('generates self-contained HTML without external CSS/JS links', async () => {
-    const html = await buildOfflineHtmlSnapshot(DEMO_EVENT, DEMO_PHOTOS, DEMO_WISHES, 'ar');
+    const inlineTestPhotos = DEMO_PHOTOS.map((p, idx) => ({
+      ...p,
+      dataUrl: `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>${idx}</text></svg>`,
+    }));
+    const html = await buildOfflineHtmlSnapshot(DEMO_EVENT, inlineTestPhotos, DEMO_WISHES, 'ar');
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('dir="rtl"');
+    expect(html).toContain('dir="auto"');
     expect(html).toContain('أحمد');
     expect(html).toContain('محمود عادل');
     expect(html).not.toContain('<script');

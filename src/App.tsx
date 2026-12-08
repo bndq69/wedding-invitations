@@ -13,6 +13,7 @@ export const App: React.FC = () => {
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/admin" element={<AdminPage />} />
+          <Route path="/demo/dashboard" element={<CoupleDashboardPage isDemo />} />
           <Route path="/:slug/dashboard" element={<CoupleDashboardPage />} />
           <Route path="/:slug" element={<InvitationPage />} />
         </Routes>

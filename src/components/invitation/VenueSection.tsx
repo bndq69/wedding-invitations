@@ -1,10 +1,10 @@
 import React from 'react';
-import { Calendar, Clock, Download, ExternalLink, MapPin } from 'lucide-react';
+import { Calendar, Clock, ExternalLink, MapPin } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import type { ThemeConfig } from '../../themes/themes';
 import type { WeddingEvent } from '../../types/wedding';
-import { buildGoogleCalendarUrl, downloadIcsFile } from '../../utils/calendar';
-import { ThemeDivider } from '../Ornaments';
+import { buildGoogleCalendarUrl } from '../../utils/calendar';
+import { getSectionCardStyle, ThemeDivider } from '../Ornaments';
 
 export const VenueSection: React.FC<{
   wedding: WeddingEvent;
@@ -19,8 +19,8 @@ export const VenueSection: React.FC<{
 
   return (
     <section
-      className="rounded-2xl p-6 sm:p-8 border text-center"
-      style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+      className="p-6 sm:p-8 border text-center"
+      style={getSectionCardStyle(theme)}
     >
       <h2
         className="text-2xl sm:text-3xl font-bold"
@@ -37,7 +37,7 @@ export const VenueSection: React.FC<{
         >
           <Clock className="w-6 h-6" style={{ color: theme.accent }} />
           <span className="text-xs font-medium" style={{ color: theme.textMuted }}>
-            {t.dateLabel} &amp; {t.timeLabel}
+            {isRtl ? `${t.dateLabel} و${t.timeLabel}` : `${t.dateLabel} & ${t.timeLabel}`}
           </span>
           <p className="font-semibold text-sm sm:text-base">{timeDisplay}</p>
         </div>
@@ -57,47 +57,33 @@ export const VenueSection: React.FC<{
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 mt-6">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-3 mt-6">
         {wedding.event.mapsUrl && (
           <a
             href={wedding.event.mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm transition-opacity hover:opacity-90"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap transition-opacity hover:opacity-90"
             style={{ backgroundColor: theme.accent, color: theme.accentText }}
           >
-            <MapPin className="w-4 h-4" />
+            <MapPin className="w-4 h-4 shrink-0" />
             <span>{t.openMaps}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
           </a>
         )}
-
-        <button
-          type="button"
-          onClick={() => downloadIcsFile(wedding, lang)}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm border transition-opacity hover:opacity-85 cursor-pointer"
-          style={{
-            backgroundColor: theme.surfaceAlt,
-            borderColor: theme.border,
-            color: theme.text,
-          }}
-        >
-          <Download className="w-4 h-4" style={{ color: theme.accent }} />
-          <span>{t.downloadIcs}</span>
-        </button>
 
         <a
           href={buildGoogleCalendarUrl(wedding, lang)}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm border transition-opacity hover:opacity-85"
+          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap border transition-opacity hover:opacity-85"
           style={{
             backgroundColor: theme.surfaceAlt,
             borderColor: theme.border,
             color: theme.text,
           }}
         >
-          <Calendar className="w-4 h-4" style={{ color: theme.accent }} />
+          <Calendar className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
           <span>{t.googleCalendar}</span>
         </a>
       </div>

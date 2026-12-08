@@ -3,7 +3,7 @@ import { Heart, Send } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import type { ThemeConfig } from '../../themes/themes';
 import type { EventStatus, WishEntry } from '../../types/wedding';
-import { ThemeDivider } from '../Ornaments';
+import { getSectionCardStyle, ThemeDivider } from '../Ornaments';
 
 export const WishesWall: React.FC<{
   status: EventStatus;
@@ -40,8 +40,8 @@ export const WishesWall: React.FC<{
 
   return (
     <section
-      className="rounded-2xl p-6 sm:p-8 border"
-      style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+      className="p-6 sm:p-8 border"
+      style={getSectionCardStyle(theme)}
     >
       <div className="text-center">
         <h2
@@ -118,11 +118,13 @@ export const WishesWall: React.FC<{
             >
               <div className="flex items-center gap-2 mb-1">
                 <Heart className="w-4 h-4 shrink-0" style={{ color: theme.accent }} />
-                <span className="font-bold text-sm" style={{ color: theme.accent }}>
+                <span dir="auto" className="font-bold text-sm" style={{ color: theme.accent }}>
                   {w.guestName}
                 </span>
               </div>
-              <p className="text-sm leading-relaxed whitespace-pre-line">{w.message}</p>
+              <p dir="auto" className="text-sm leading-relaxed whitespace-pre-line">
+                {w.message}
+              </p>
             </div>
           ))
         )}
