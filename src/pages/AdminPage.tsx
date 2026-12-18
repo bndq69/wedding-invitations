@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import {
   Check,
+  CheckCircle2,
   Copy,
   Edit3,
   ExternalLink,
@@ -13,86 +13,91 @@ import {
   Trash2,
 } from 'lucide-react';
 import { EventFormModal } from '../components/admin/EventFormModal';
-import { auth } from '../lib/firebase';
 import {
-  checkIsAdmin,
-  deleteFullEvent,
-  getAllEvents,
-} from '../services/weddingService';
+  adminLogin,
+  deleteAdminEvent,
+  getAdminEvents,
+  updateAdminEvent,
+} from '../services/api';
 import { THEMES } from '../themes/themes';
-import type { WeddingEvent } from '../types/wedding';
+import type { EventStatus, WeddingEvent } from '../types/wedding';
+
+const ADMIN_TOKEN_KEY = 'far7ty_admin_token';
 
 export const AdminPage: React.FC = () => {
-  const [authLoading, setAuthLoading] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [adminEmail, setAdminEmail] = useState('');
-
-  const [email, setEmail] = useState('');
+  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(ADMIN_TOKEN_KEY));
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [events, setEvents] = useState<WeddingEvent[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [filter, setFilter] = useState<'all' | EventStatus>('all');
   const [modalEvent, setModalEvent] = useState<WeddingEvent | null | undefined>(undefined);
   const [recentPasswords, setRecentPasswords] = useState<Record<string, string>>({});
   const [copiedKey, setCopiedKey] = useState('');
 
-  const refreshEvents = useCallback(async () => {
+  useEffect(() => {
+    document.title = 'فرحتي — لوحة تحكم الأدمن';
+    document.documentElement.lang = 'ar';
+    document.documentElement.dir = 'rtl';
+  }, []);
+
+  const refreshEvents = useCallback(async (authToken: string) => {
     setLoadingEvents(true);
     try {
-      const list = await getAllEvents();
+      const list = await getAdminEvents(authToken);
       setEvents(list);
+    } catch {
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+      setToken(null);
     } finally {
       setLoadingEvents(false);
     }
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        setIsAdmin(false);
-        setAdminEmail('');
-        setAuthLoading(false);
-        return;
-      }
-      try {
-        const ok = await checkIsAdmin(user.uid);
-        setIsAdmin(ok);
-        setAdminEmail(user.email || '');
-        if (ok) {
-          await refreshEvents();
-        }
-      } finally {
-        setAuthLoading(false);
-      }
-    });
-    return () => unsub();
-  }, [refreshEvents]);
+    if (token) {
+      void refreshEvents(token);
+    }
+  }, [token, refreshEvents]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoggingIn(true);
     setLoginError('');
     try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      const ok = await checkIsAdmin(cred.user.uid);
-      if (!ok) {
-        await signOut(auth);
-        setLoginError('هذا الحساب غير مصرح له كأدمن.');
-      }
-    } catch {
-      setLoginError('بيانات الدخول غير صحيحة.');
+      const res = await adminLogin(password);
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, res.token);
+      setToken(res.token);
+      setPassword('');
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : 'بيانات الدخول غير صحيحة.');
     } finally {
       setLoggingIn(false);
     }
   };
 
+  const handleLogout = () => {
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    setToken(null);
+    setEvents([]);
+  };
+
+  const handleActivate = async (slug: string) => {
+    if (!token) return;
+    await updateAdminEvent(slug, { status: 'active' }, token);
+    setEvents((prev) =>
+      prev.map((ev) => (ev.slug === slug ? { ...ev, status: 'active' } : ev))
+    );
+  };
+
   const handleDelete = async (slug: string) => {
+    if (!token) return;
     if (!window.confirm(`هل أنت متأكد من حذف دعوة "${slug}" وجميع صورها وردودها نهائياً؟`)) {
       return;
     }
-    await deleteFullEvent(slug);
+    await deleteAdminEvent(slug, token);
     setEvents((prev) => prev.filter((e) => e.slug !== slug));
   };
 
@@ -102,64 +107,56 @@ export const AdminPage: React.FC = () => {
     window.setTimeout(() => setCopiedKey(''), 2000);
   };
 
-  const baseOrigin = window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '');
+  const baseOrigin = window.location.origin;
 
-  if (authLoading) {
+  if (!token) {
     return (
-      <div className="min-h-screen bg-slate-950 text-amber-300 flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4" dir="rtl">
-        <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/10 p-7 space-y-5 shadow-2xl">
-          <div className="flex items-center gap-2 text-amber-300 font-bold text-lg">
+      <div
+        className="min-h-screen bg-[#1f0a19] text-white flex items-center justify-center p-4"
+        dir="rtl"
+        style={{ fontFamily: "'Cairo', sans-serif" }}
+      >
+        <div className="w-full max-w-md rounded-3xl bg-[#2d0f25] border border-[#c99a5c]/30 p-7 space-y-5 shadow-2xl">
+          <div className="flex items-center gap-2 text-[#e7c48a] font-bold text-lg">
             <ShieldCheck className="w-6 h-6" />
             <h1>لوحة تحكم الأدمن</h1>
           </div>
-          <p className="text-sm text-slate-400">
-            سجّل الدخول بحساب الأدمن لإدارة دعوات الأفراح وكلمات المرور والصور.
+          <p className="text-sm text-white/75">
+            أدخل كلمة مرور الأدمن لمراجعة الحجوزات وتفعيل الدعوات وإدارة البيانات.
           </p>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">البريد الإلكتروني</label>
+              <label htmlFor="admin-password" className="block text-xs text-white/80 mb-1.5">
+                كلمة مرور الأدمن
+              </label>
               <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-4 py-3 text-sm"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">كلمة المرور</label>
-              <input
+                id="admin-password"
                 type="password"
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-4 py-3 text-sm"
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-4 py-3 text-sm text-white focus:outline-none focus:border-[#e7c48a]"
                 dir="ltr"
               />
             </div>
-            {loginError && <p className="text-xs text-rose-400 text-center">{loginError}</p>}
+            {loginError && (
+              <p role="alert" className="text-xs text-rose-300 text-center">
+                {loginError}
+              </p>
+            )}
             <button
               type="submit"
               disabled={loggingIn}
-              className="w-full py-3 rounded-xl bg-amber-400 text-slate-950 font-bold text-sm hover:bg-amber-300 cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[46px] py-3 rounded-xl bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] text-[#2c1a24] font-extrabold text-sm hover:brightness-105 cursor-pointer disabled:opacity-60"
             >
               {loggingIn ? 'جاري الدخول...' : 'دخول لوحة الأدمن'}
             </button>
           </form>
 
           <div className="text-center">
-            <Link to="/" className="text-xs text-slate-400 hover:text-amber-300">
-              العودة لمعاينة النماذج
+            <Link to="/" className="text-xs text-white/70 hover:text-[#e7c48a]">
+              العودة للرئيسية
             </Link>
           </div>
         </div>
@@ -167,16 +164,19 @@ export const AdminPage: React.FC = () => {
     );
   }
 
+  const filteredEvents = filter === 'all' ? events : events.filter((e) => e.status === filter);
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 pb-16" dir="rtl">
-      <header className="bg-slate-900 border-b border-white/10 px-4 py-4">
+    <div
+      className="min-h-screen bg-[#1f0a19] text-slate-100 pb-16"
+      dir="rtl"
+      style={{ fontFamily: "'Cairo', sans-serif" }}
+    >
+      <header className="bg-[#2d0f25] border-b border-[#c99a5c]/25 px-4 py-4">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2 text-amber-300 font-bold">
-              <ShieldCheck className="w-5 h-5" />
-              <h1 className="text-lg sm:text-xl">إدارة دعوات الفرح الرقمية</h1>
-            </div>
-            <p className="text-xs text-slate-400">{adminEmail}</p>
+          <div className="flex items-center gap-2 text-[#e7c48a] font-bold">
+            <ShieldCheck className="w-5 h-5" />
+            <h1 className="text-lg sm:text-xl">إدارة منصة فرحتي (Cloudflare D1 + R2)</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -184,20 +184,20 @@ export const AdminPage: React.FC = () => {
               to="/"
               className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
             >
-              معاينة الثيمات
+              الرئيسية
             </Link>
             <button
               type="button"
               onClick={() => setModalEvent(null)}
-              className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] text-[#2c1a24] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>إنشاء دعوة جديدة</span>
             </button>
             <button
               type="button"
-              onClick={() => signOut(auth)}
-              className="px-3 py-2 rounded-xl bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              onClick={handleLogout}
+              className="px-3 py-2 rounded-xl bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>خروج</span>
@@ -206,25 +206,51 @@ export const AdminPage: React.FC = () => {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 pt-6 space-y-4">
+      <main className="max-w-6xl mx-auto px-4 pt-6 space-y-5">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              { id: 'all', label: `الكل (${events.length})` },
+              {
+                id: 'pending',
+                label: `بانتظار التفعيل (${events.filter((e) => e.status === 'pending').length})`,
+              },
+              {
+                id: 'active',
+                label: `مفعلة (${events.filter((e) => e.status === 'active').length})`,
+              },
+              {
+                id: 'archived',
+                label: `مؤرشفة (${events.filter((e) => e.status === 'archived').length})`,
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              className={`px-4 py-2 rounded-full text-xs font-bold cursor-pointer ${
+                filter === tab.id
+                  ? 'bg-[#e7c48a] text-[#2c1a24]'
+                  : 'bg-[#2d0f25] border border-white/10 text-white/80'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {loadingEvents ? (
           <div className="py-12 flex justify-center">
-            <Loader2 className="w-7 h-7 animate-spin text-amber-300" />
+            <Loader2 className="w-7 h-7 animate-spin text-[#e7c48a]" />
           </div>
-        ) : events.length === 0 ? (
-          <div className="rounded-2xl bg-slate-900 border border-white/10 p-10 text-center space-y-3">
-            <p className="text-slate-300">لا توجد دعوات أفراح مضافة بعد.</p>
-            <button
-              type="button"
-              onClick={() => setModalEvent(null)}
-              className="px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
-            >
-              أنشئ أول دعوة الآن
-            </button>
+        ) : filteredEvents.length === 0 ? (
+          <div className="rounded-2xl bg-[#2d0f25] border border-white/10 p-10 text-center space-y-3">
+            <p className="text-white/75">لا توجد دعوات في هذا التصنيف.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {events.map((ev) => {
+            {filteredEvents.map((ev) => {
               const guestUrl = `${baseOrigin}/${ev.slug}`;
               const dashUrl = `${baseOrigin}/${ev.slug}/dashboard`;
               const theme = THEMES[ev.theme];
@@ -233,45 +259,64 @@ export const AdminPage: React.FC = () => {
               return (
                 <div
                   key={ev.slug}
-                  className="rounded-2xl bg-slate-900 border border-white/10 p-5 space-y-4"
+                  className="rounded-2xl bg-[#2d0f25] border border-white/10 p-5 space-y-4"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-lg font-bold text-white">
                           {ev.couple.groomAr} و {ev.couple.brideAr}
                         </h2>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                             ev.status === 'active'
                               ? 'bg-emerald-500/20 text-emerald-300'
-                              : ev.status === 'archived'
+                              : ev.status === 'pending'
                                 ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-rose-500/20 text-rose-300'
+                                : 'bg-slate-500/25 text-slate-300'
                           }`}
                         >
-                          {ev.status}
+                          {ev.status === 'active'
+                            ? 'مفعلة'
+                            : ev.status === 'pending'
+                              ? 'بانتظار التفعيل'
+                              : 'مؤرشفة'}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-0.5 font-mono" dir="ltr">
+                      <p className="text-xs text-white/60 mt-1" dir="ltr">
                         /{ev.slug} · {theme?.nameAr}
                       </p>
+                      {ev.whatsappContact && (
+                        <p className="text-xs text-[#e7c48a] mt-1">
+                          واتساب: <span dir="ltr">{ev.whatsappContact}</span>
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {ev.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleActivate(ev.slug)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>تفعيل</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setModalEvent(ev)}
-                        className="p-2 rounded-lg bg-white/10 hover:bg-white/15 text-amber-300 cursor-pointer"
-                        title="تعديل"
+                        aria-label={`تعديل ${ev.slug}`}
+                        className="p-2 rounded-lg bg-white/10 hover:bg-white/15 text-[#e7c48a] cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDelete(ev.slug)}
+                        aria-label={`حذف ${ev.slug}`}
                         className="p-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 cursor-pointer"
-                        title="حذف نهائي"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -281,8 +326,7 @@ export const AdminPage: React.FC = () => {
                   {savedPass && (
                     <div className="rounded-xl bg-amber-400/10 border border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2 text-xs">
                       <span className="text-amber-200">
-                        كلمة مرور العرسان الجديدة:{' '}
-                        <strong className="font-mono">{savedPass}</strong>
+                        كلمة المرور الجديدة: <strong className="font-mono">{savedPass}</strong>
                       </span>
                       <button
                         type="button"
@@ -305,9 +349,9 @@ export const AdminPage: React.FC = () => {
                       </Link>
                       <button
                         type="button"
+                        aria-label="نسخ رابط الدعوة"
                         onClick={() => copyText(`guest-${ev.slug}`, guestUrl)}
                         className="p-2 rounded-xl bg-white/10 hover:bg-white/15 cursor-pointer"
-                        title="نسخ رابط الدعوة"
                       >
                         {copiedKey === `guest-${ev.slug}` ? (
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -323,13 +367,13 @@ export const AdminPage: React.FC = () => {
                         className="flex-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-center font-semibold inline-flex items-center justify-center gap-1"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>داشبورد العرسان</span>
+                        <span>لوحة العرسان</span>
                       </Link>
                       <button
                         type="button"
+                        aria-label="نسخ رابط لوحة العرسان"
                         onClick={() => copyText(`dash-${ev.slug}`, dashUrl)}
                         className="p-2 rounded-xl bg-white/10 hover:bg-white/15 cursor-pointer"
-                        title="نسخ رابط الداشبورد"
                       >
                         {copiedKey === `dash-${ev.slug}` ? (
                           <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -348,6 +392,7 @@ export const AdminPage: React.FC = () => {
 
       {modalEvent !== undefined && (
         <EventFormModal
+          adminToken={token}
           existingEvent={modalEvent}
           onClose={() => setModalEvent(undefined)}
           onSaved={async (savedSlug, generatedPassword) => {
@@ -355,7 +400,7 @@ export const AdminPage: React.FC = () => {
               setRecentPasswords((prev) => ({ ...prev, [savedSlug]: generatedPassword }));
             }
             setModalEvent(undefined);
-            await refreshEvents();
+            await refreshEvents(token);
           }}
         />
       )}

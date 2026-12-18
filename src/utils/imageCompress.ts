@@ -1,6 +1,6 @@
 /**
- * Compress an uploaded image File or remote/data URL into a lightweight JPEG/WebP Data URL
- * suitable for storing inside Firestore (< 300KB) and embedding in Offline HTML Snapshots.
+ * Compress an uploaded image File or remote/data URL into a lightweight JPEG Data URL / Blob
+ * client-side before uploading to Cloudflare R2 (keeps Workers Free CPU < 10ms).
  */
 export async function compressImageFile(
   file: File,
@@ -15,6 +15,20 @@ export async function compressImageFile(
   });
 
   return compressDataUrl(dataUrl, maxWidth, quality);
+}
+
+export async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+
+export async function compressImageToBlob(
+  file: File,
+  maxWidth = 1280,
+  quality = 0.78
+): Promise<Blob> {
+  const dataUrl = await compressImageFile(file, maxWidth, quality);
+  return dataUrlToBlob(dataUrl);
 }
 
 export async function compressDataUrl(
@@ -51,9 +65,7 @@ export async function compressDataUrl(
   if (!ctx) return src;
 
   ctx.drawImage(img, 0, 0, width, height);
-  // Use JPEG for broad compatibility (including Offline HTML in iOS/Android/Desktop)
   let output = canvas.toDataURL('image/jpeg', quality);
-  // Keep well under Firestore 1MB per-doc limit (~350KB max target)
   if (output.length > 450000) {
     output = canvas.toDataURL('image/jpeg', 0.58);
   }

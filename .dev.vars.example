@@ -1,0 +1,5 @@
+# Local Cloudflare Worker secrets (copy to .dev.vars for local dev; never commit .dev.vars)
+ADMIN_PASSWORD=change-me-strong-admin-password
+SESSION_SECRET=change-me-random-64-char-secret
+INSTAPAY_NUMBER=01069160401
+WHATSAPP_NUMBER=201069160401

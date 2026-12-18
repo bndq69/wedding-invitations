@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "far7ty",
+  "compatibility_date": "2026-12-18",
+  "main": "worker/index.ts",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "far7ty-db",
+      "database_id": "b773b7e4-5d84-4ab6-9df8-ec2d7b964b41",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

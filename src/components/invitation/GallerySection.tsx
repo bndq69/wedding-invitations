@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useLanguage } from '../../contexts/LanguageContext';
 import type { ThemeConfig } from '../../themes/themes';
@@ -21,6 +22,9 @@ export const GallerySection: React.FC<{
 
   useEffect(() => {
     if (activeIdx === null) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setActiveIdx(null);
@@ -31,7 +35,10 @@ export const GallerySection: React.FC<{
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [activeIdx, photos.length]);
 
   if (photos.length === 0) return null;
@@ -47,11 +54,65 @@ export const GallerySection: React.FC<{
     setActiveIdx((activeIdx + 1) % photos.length);
   };
 
+  const lightbox =
+    activeIdx !== null && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.galleryTitle}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4"
+            onClick={() => setActiveIdx(null)}
+          >
+            <button
+              type="button"
+              aria-label={lang === 'ar' ? 'إغلاق الصورة' : 'Close photo'}
+              onClick={() => setActiveIdx(null)}
+              className="absolute top-4 end-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            >
+              <X className="h-6 w-6" />
+            </button>
+
+            {photos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label={lang === 'ar' ? 'الصورة السابقة' : 'Previous photo'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    showPrev();
+                  }}
+                  className="absolute start-3 sm:start-6 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                >
+                  <ChevronLeft className="h-6 w-6" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={lang === 'ar' ? 'الصورة التالية' : 'Next photo'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    showNext();
+                  }}
+                  className="absolute end-3 sm:end-6 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+                >
+                  <ChevronRight className="h-6 w-6" />
+                </button>
+              </>
+            )}
+
+            <img
+              src={photos[activeIdx].dataUrl}
+              alt={`Wedding photo ${activeIdx + 1}`}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[85vh] max-w-[92vw] rounded-xl object-contain shadow-2xl"
+            />
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
-    <section
-      className="p-6 sm:p-8 border text-center"
-      style={getSectionCardStyle(theme)}
-    >
+    <section className="p-6 sm:p-8 border text-center" style={getSectionCardStyle(theme)}>
       <h2
         className="text-2xl sm:text-3xl font-bold"
         style={{ fontFamily: headingFont, color: theme.accent }}
@@ -79,55 +140,7 @@ export const GallerySection: React.FC<{
         ))}
       </div>
 
-      {activeIdx !== null && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
-          onClick={() => setActiveIdx(null)}
-        >
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={() => setActiveIdx(null)}
-            className="absolute top-4 end-4 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-          >
-            <X className="w-6 h-6" />
-          </button>
-
-          {photos.length > 1 && (
-            <>
-              <button
-                type="button"
-                aria-label="Previous"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  showPrev();
-                }}
-                className="absolute start-3 sm:start-6 p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-              >
-                <ChevronLeft className="w-6 h-6" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  showNext();
-                }}
-                className="absolute end-3 sm:end-6 p-2.5 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-              >
-                <ChevronRight className="w-6 h-6" />
-              </button>
-            </>
-          )}
-
-          <img
-            src={photos[activeIdx].dataUrl}
-            alt={`Wedding photo ${activeIdx + 1}`}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-full rounded-xl object-contain"
-          />
-        </div>
-      )}
+      {lightbox}
     </section>
   );
 };

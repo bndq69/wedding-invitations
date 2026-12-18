@@ -9,6 +9,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  createReservation,
+  deleteEventPhoto,
+  getPublicEvent,
+  reorderEventPhotos,
+  updateAdminEvent,
+  uploadEventMedia,
+} from '../../services/api';
 import { THEME_LIST } from '../../themes/themes';
 import type {
   EventStatus,
@@ -17,21 +25,15 @@ import type {
   WeddingEvent,
   WeddingPhoto,
 } from '../../types/wedding';
-import { compressImageFile } from '../../utils/imageCompress';
-import {
-  addEventPhoto,
-  deleteEventPhoto,
-  getEventPhotos,
-  provisionCouplePassword,
-  saveEvent,
-  updatePhotoOrder,
-} from '../../services/weddingService';
+import { compressImageFile, dataUrlToBlob } from '../../utils/imageCompress';
 
 function randomPassword(length = 8): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
   let res = '';
-  for (let i = 0; i < length; i++) {
-    res += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < length; i += 1) {
+    res += chars[bytes[i] % chars.length];
   }
   return res;
 }
@@ -41,12 +43,7 @@ const EMPTY_EVENT: WeddingEvent = {
   status: 'active',
   theme: 'royal-gold',
   defaultLang: 'ar',
-  couple: {
-    groomAr: '',
-    groomEn: '',
-    brideAr: '',
-    brideEn: '',
-  },
+  couple: { groomAr: '', groomEn: '', brideAr: '', brideEn: '' },
   event: {
     dateISO: '2026-12-25T20:00',
     timeDisplayAr: '',
@@ -62,10 +59,11 @@ const EMPTY_EVENT: WeddingEvent = {
 };
 
 export const EventFormModal: React.FC<{
+  adminToken: string;
   existingEvent: WeddingEvent | null;
   onClose: () => void;
   onSaved: (savedSlug: string, generatedPassword?: string) => void;
-}> = ({ existingEvent, onClose, onSaved }) => {
+}> = ({ adminToken, existingEvent, onClose, onSaved }) => {
   const isNew = !existingEvent;
   const [form, setForm] = useState<WeddingEvent>(
     existingEvent ? structuredClone(existingEvent) : structuredClone(EMPTY_EVENT)
@@ -78,12 +76,21 @@ export const EventFormModal: React.FC<{
   const [error, setError] = useState('');
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
     if (!existingEvent) return;
     setLoadingPhotos(true);
-    getEventPhotos(existingEvent.slug)
-      .then(setPhotos)
+    getPublicEvent(existingEvent.slug, adminToken)
+      .then((res) => setPhotos(res.photos))
+      .catch(() => {})
       .finally(() => setLoadingPhotos(false));
-  }, [existingEvent]);
+  }, [existingEvent, adminToken]);
 
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -101,8 +108,9 @@ export const EventFormModal: React.FC<{
       } else {
         let nextOrder = photos.length;
         for (const dataUrl of compressed) {
-          const id = await addEventPhoto(form.slug, dataUrl, nextOrder++);
-          setPhotos((prev) => [...prev, { id, dataUrl, order: nextOrder - 1 }]);
+          const blob = await dataUrlToBlob(dataUrl);
+          const res = await uploadEventMedia(form.slug, blob, 'photo', nextOrder++, adminToken);
+          setPhotos((prev) => [...prev, { id: res.id || String(Date.now()), dataUrl: res.url, order: nextOrder - 1 }]);
         }
       }
     } catch {
@@ -114,7 +122,7 @@ export const EventFormModal: React.FC<{
 
   const handleDeleteExistingPhoto = async (photoId: string) => {
     if (isNew) return;
-    await deleteEventPhoto(form.slug, photoId);
+    await deleteEventPhoto(form.slug, photoId, adminToken);
     setPhotos((prev) => prev.filter((p) => p.id !== photoId));
   };
 
@@ -126,8 +134,10 @@ export const EventFormModal: React.FC<{
     copy.splice(target, 0, moved);
     const reordered = copy.map((p, idx) => ({ ...p, order: idx }));
     setPhotos(reordered);
-    await Promise.all(
-      reordered.map((p) => updatePhotoOrder(form.slug, p.id, p.order))
+    await reorderEventPhotos(
+      form.slug,
+      reordered.map((p) => ({ id: p.id, order: p.order })),
+      adminToken
     );
   };
 
@@ -136,8 +146,8 @@ export const EventFormModal: React.FC<{
     setError('');
 
     const normalizedSlug = form.slug.trim().toLowerCase();
-    if (!/^[a-z0-9-]{2,60}$/.test(normalizedSlug)) {
-      setError('الـ Slug يجب أن يحتوي على حروف إنجليزية صغيرة وأرقام وشرطة (-) فقط (من 2 إلى 60 حرف).');
+    if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(normalizedSlug)) {
+      setError('الـ Slug يجب أن يكون من 3 إلى 50 حرفاً إنجليزياً صغيراً أو رقماً أو شرطة (-).');
       return;
     }
 
@@ -150,62 +160,74 @@ export const EventFormModal: React.FC<{
       return;
     }
 
-    const mapsTrimmed = form.event.mapsUrl.trim();
-    if (mapsTrimmed && !/^https?:\/\//i.test(mapsTrimmed)) {
-      setError('رابط الخريطة يجب أن يبدأ بـ https:// أو http://');
-      return;
-    }
-
     setSaving(true);
     try {
-      let coupleAuthEmail = form.coupleAuthEmail;
-      let assignedPassword: string | undefined;
+      const assignedPassword =
+        couplePassword.trim().length >= 6 ? couplePassword.trim() : undefined;
 
-      if (couplePassword.trim().length >= 6) {
-        coupleAuthEmail = await provisionCouplePassword(
-          normalizedSlug,
-          couplePassword.trim(),
-          form.coupleAuthEmail
-        );
-        assignedPassword = couplePassword.trim();
-      }
+      if (isNew) {
+        await createReservation({
+          slug: normalizedSlug,
+          theme: form.theme,
+          nameFont: form.nameFont || 'ruqaa',
+          frameStyle: form.frameStyle || form.theme,
+          particleEffect: form.particleEffect || 'petals',
+          audioMode: form.audioMode || 'preset',
+          audioTrack: form.audioTrack || 'zaffah',
+          defaultLang: form.defaultLang,
+          couple: form.couple,
+          event: form.event,
+          schedule: form.schedule || [],
+          guidelines: form.guidelines || [],
+          features: form.features || { rsvp: true, wishes: true, guestLinks: true },
+          whatsappContact: form.whatsappContact || '',
+          dashboardPassword: assignedPassword!,
+        });
 
-      const payload: WeddingEvent = {
-        ...form,
-        slug: normalizedSlug,
-        coupleAuthEmail,
-        event: {
-          ...form.event,
-          mapsUrl: mapsTrimmed,
-        },
-      };
-
-      await saveEvent(payload, isNew);
-
-      if (isNew && pendingFiles.length > 0) {
-        for (let i = 0; i < pendingFiles.length; i++) {
-          await addEventPhoto(normalizedSlug, pendingFiles[i], i);
+        if (form.status !== 'pending') {
+          await updateAdminEvent(normalizedSlug, { status: form.status }, adminToken);
         }
+
+        for (let i = 0; i < pendingFiles.length; i += 1) {
+          const blob = await dataUrlToBlob(pendingFiles[i]);
+          await uploadEventMedia(normalizedSlug, blob, 'photo', i, adminToken);
+        }
+      } else {
+        await updateAdminEvent(
+          normalizedSlug,
+          {
+            status: form.status,
+            theme: form.theme,
+            couple: form.couple,
+            event: form.event,
+            dashboardPassword: assignedPassword,
+          },
+          adminToken
+        );
       }
 
       onSaved(normalizedSlug, assignedPassword);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'حدث خطأ أثناء الحفظ.';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'حدث خطأ أثناء الحفظ.');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="w-full max-w-3xl bg-slate-900 border border-white/15 rounded-2xl shadow-2xl my-4 overflow-hidden text-slate-100">
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
+    >
+      <div className="w-full max-w-3xl bg-[#2d0f25] border border-[#c99a5c]/30 rounded-2xl shadow-2xl my-4 overflow-hidden text-slate-100">
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-          <h2 className="text-lg font-bold text-amber-300">
+          <h2 className="text-lg font-bold text-[#e7c48a]">
             {isNew ? 'إنشاء دعوة فرح جديدة' : `تعديل الفرح: ${form.slug}`}
           </h2>
           <button
             type="button"
+            aria-label="إغلاق النافذة"
             onClick={onClose}
             className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
           >
@@ -213,12 +235,14 @@ export const EventFormModal: React.FC<{
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
-          {/* Slug & Core Settings */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">الرابط (Slug)</label>
+              <label htmlFor="modal-slug" className="block text-xs text-white/80 mb-1">
+                الرابط (Slug)
+              </label>
               <input
+                id="modal-slug"
                 type="text"
                 required
                 disabled={!isNew}
@@ -230,30 +254,36 @@ export const EventFormModal: React.FC<{
                   })
                 }
                 placeholder="ahmed-sara"
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2.5 text-sm disabled:opacity-60"
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2.5 text-sm disabled:opacity-60"
                 dir="ltr"
               />
             </div>
 
             <div>
-              <label className="block text-xs text-slate-300 mb-1">حالة الدعوة</label>
+              <label htmlFor="modal-status" className="block text-xs text-white/80 mb-1">
+                حالة الدعوة
+              </label>
               <select
+                id="modal-status"
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value as EventStatus })}
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2.5 text-sm"
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2.5 text-sm"
               >
-                <option value="active">active (شغالة)</option>
-                <option value="archived">archived (مؤرشفة للذكرى)</option>
-                <option value="expired">expired (منتهية)</option>
+                <option value="pending">pending (بانتظار التفعيل)</option>
+                <option value="active">active (مفعلة)</option>
+                <option value="archived">archived (مؤرشفة)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs text-slate-300 mb-1">اللغة الافتراضية</label>
+              <label htmlFor="modal-lang" className="block text-xs text-white/80 mb-1">
+                اللغة الافتراضية
+              </label>
               <select
+                id="modal-lang"
                 value={form.defaultLang}
                 onChange={(e) => setForm({ ...form, defaultLang: e.target.value as Language })}
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2.5 text-sm"
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2.5 text-sm"
               >
                 <option value="ar">العربية (RTL)</option>
                 <option value="en">English (LTR)</option>
@@ -261,9 +291,8 @@ export const EventFormModal: React.FC<{
             </div>
           </div>
 
-          {/* Theme Selector */}
           <div>
-            <label className="block text-xs text-slate-300 mb-2">اختيار الثيم (6 ثيمات)</label>
+            <p className="block text-xs text-white/80 mb-2">الثيم</p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {THEME_LIST.map((th) => {
                 const selected = form.theme === th.id;
@@ -272,250 +301,105 @@ export const EventFormModal: React.FC<{
                     key={th.id}
                     type="button"
                     onClick={() => setForm({ ...form, theme: th.id as ThemeId })}
-                    className={`p-3 rounded-xl border text-start flex items-center gap-2.5 transition-all cursor-pointer ${
+                    className={`p-3 rounded-xl border text-start flex items-center gap-2.5 cursor-pointer ${
                       selected
-                        ? 'border-amber-400 bg-amber-400/15'
-                        : 'border-white/10 bg-slate-800/60 hover:bg-slate-800'
+                        ? 'border-[#e7c48a] bg-[#e7c48a]/15'
+                        : 'border-white/10 bg-black/20 hover:bg-black/35'
                     }`}
                   >
                     <span
                       className="w-5 h-5 rounded-full border border-white/30 shrink-0"
                       style={{ backgroundColor: th.accent }}
                     />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold truncate">{th.nameAr}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{th.nameEn}</p>
-                    </div>
+                    <span className="text-xs font-bold truncate">{th.nameAr}</span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Couple Password */}
-          <div className="rounded-xl bg-slate-800/60 border border-white/10 p-4 space-y-2">
+          <div className="rounded-xl bg-black/20 border border-white/10 p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+              <label htmlFor="modal-pass" className="text-xs font-bold text-[#e7c48a] flex items-center gap-1.5">
                 <KeyRound className="w-4 h-4" />
                 <span>
                   {isNew
                     ? 'كلمة مرور لوحة العرسان (6 خانات على الأقل)'
-                    : 'تغيير كلمة مرور لوحة العرسان (اتركها فارغة للإبقاء على الحالية)'}
+                    : 'تغيير كلمة مرور لوحة العرسان (اختياري)'}
                 </span>
               </label>
               <button
                 type="button"
                 onClick={() => setCouplePassword(randomPassword(8))}
-                className="text-xs text-amber-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                className="text-xs text-[#e7c48a] hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>توليد عشوائي</span>
+                <span>توليد</span>
               </button>
             </div>
             <input
+              id="modal-pass"
               type="text"
               required={isNew}
               value={couplePassword}
               onChange={(e) => setCouplePassword(e.target.value)}
-              placeholder={isNew ? 'أدخل كلمة مرور من 6 خانات على الأقل' : 'كلمة مرور جديدة اختيارية...'}
-              className="w-full rounded-xl bg-slate-900 border border-white/15 px-3 py-2.5 text-sm font-mono"
+              className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2 text-sm font-mono"
               dir="ltr"
             />
           </div>
 
-          {/* Couple Names */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-slate-300 mb-1">اسم العريس (عربي)</label>
+              <label htmlFor="m-groom-ar" className="block text-xs text-white/80 mb-1">اسم العريس (عربي)</label>
               <input
+                id="m-groom-ar"
                 type="text"
                 required
                 value={form.couple.groomAr}
-                onChange={(e) =>
-                  setForm({ ...form, couple: { ...form.couple, groomAr: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
+                onChange={(e) => setForm({ ...form, couple: { ...form.couple, groomAr: e.target.value } })}
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">اسم العروسة (عربي)</label>
+              <label htmlFor="m-bride-ar" className="block text-xs text-white/80 mb-1">اسم العروسة (عربي)</label>
               <input
+                id="m-bride-ar"
                 type="text"
                 required
                 value={form.couple.brideAr}
-                onChange={(e) =>
-                  setForm({ ...form, couple: { ...form.couple, brideAr: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
+                onChange={(e) => setForm({ ...form, couple: { ...form.couple, brideAr: e.target.value } })}
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Groom Name (EN)</label>
+              <label htmlFor="m-date" className="block text-xs text-white/80 mb-1">تاريخ ووقت الفرح</label>
               <input
-                type="text"
-                required
-                value={form.couple.groomEn}
-                onChange={(e) =>
-                  setForm({ ...form, couple: { ...form.couple, groomEn: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">Bride Name (EN)</label>
-              <input
-                type="text"
-                required
-                value={form.couple.brideEn}
-                onChange={(e) =>
-                  setForm({ ...form, couple: { ...form.couple, brideEn: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-          </div>
-
-          {/* Date, Venue, Maps */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">تاريخ ووقت الفرح (للعداد والتقويم)</label>
-              <input
+                id="m-date"
                 type="datetime-local"
                 required
                 value={form.event.dateISO.slice(0, 16)}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, dateISO: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
+                onChange={(e) => setForm({ ...form, event: { ...form.event, dateISO: e.target.value } })}
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2 text-sm"
                 dir="ltr"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">رابط Google Maps</label>
+              <label htmlFor="m-venue" className="block text-xs text-white/80 mb-1">اسم القاعة</label>
               <input
-                type="url"
-                value={form.event.mapsUrl}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, mapsUrl: e.target.value } })
-                }
-                placeholder="https://maps.google.com/?q=..."
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">نص الموعد (عربي)</label>
-              <input
-                type="text"
-                required
-                value={form.event.timeDisplayAr}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, timeDisplayAr: e.target.value } })
-                }
-                placeholder="الجمعة ٢٥ ديسمبر ٢٠٢٦ · ٨:٠٠ مساءً"
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">Date &amp; Time Display (EN)</label>
-              <input
-                type="text"
-                required
-                value={form.event.timeDisplayEn}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, timeDisplayEn: e.target.value } })
-                }
-                placeholder="Friday, Dec 25, 2026 · 8:00 PM"
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">اسم القاعة (عربي)</label>
-              <input
+                id="m-venue"
                 type="text"
                 required
                 value={form.event.venueAr}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, venueAr: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">Venue Name (EN)</label>
-              <input
-                type="text"
-                required
-                value={form.event.venueEn}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, venueEn: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">المدينة (عربي)</label>
-              <input
-                type="text"
-                value={form.event.cityAr}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, cityAr: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">City (EN)</label>
-              <input
-                type="text"
-                value={form.event.cityEn}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, cityEn: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
+                onChange={(e) => setForm({ ...form, event: { ...form.event, venueAr: e.target.value } })}
+                className="w-full rounded-xl bg-black/30 border border-white/15 px-3 py-2 text-sm"
               />
             </div>
           </div>
 
-          {/* Welcome Messages */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">رسالة الترحيب (عربي)</label>
-              <textarea
-                rows={2}
-                value={form.event.welcomeAr}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, welcomeAr: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-300 mb-1">Welcome Message (EN)</label>
-              <textarea
-                rows={2}
-                value={form.event.welcomeEn}
-                onChange={(e) =>
-                  setForm({ ...form, event: { ...form.event, welcomeEn: e.target.value } })
-                }
-                className="w-full rounded-xl bg-slate-800 border border-white/15 px-3 py-2 text-sm"
-                dir="ltr"
-              />
-            </div>
-          </div>
-
-          {/* Gallery Manager */}
-          <div className="rounded-xl bg-slate-800/60 border border-white/10 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-amber-300">
-                ألبوم الصور (حتى 8 صور — يتم ضغطها تلقائياً لخطة Spark المجانية)
-              </span>
-              <label className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:bg-amber-300">
+          <div className="rounded-xl bg-black/20 border border-white/10 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-[#e7c48a]">ألبوم الصور (حتى 8 صور — R2)</span>
+              <label className="px-3 py-1.5 rounded-lg bg-[#e7c48a] text-[#2c1a24] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
                 <ImagePlus className="w-4 h-4" />
                 <span>إضافة صور</span>
                 <input
@@ -530,19 +414,17 @@ export const EventFormModal: React.FC<{
 
             {loadingPhotos ? (
               <div className="py-4 flex justify-center">
-                <Loader2 className="w-5 h-5 animate-spin text-amber-300" />
+                <Loader2 className="w-5 h-5 animate-spin text-[#e7c48a]" />
               </div>
             ) : isNew ? (
               pendingFiles.length > 0 && (
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-4 gap-2">
                   {pendingFiles.map((src, idx) => (
                     <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border border-white/15">
                       <img src={src} alt="" className="w-full h-full object-cover" />
                       <button
                         type="button"
-                        onClick={() =>
-                          setPendingFiles((prev) => prev.filter((_, i) => i !== idx))
-                        }
+                        onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
                         className="absolute top-1 end-1 p-1 rounded bg-black/70 text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -555,12 +437,9 @@ export const EventFormModal: React.FC<{
               photos.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {photos.map((p, idx) => (
-                    <div
-                      key={p.id}
-                      className="relative aspect-square rounded-lg overflow-hidden border border-white/15 group"
-                    >
+                    <div key={p.id} className="relative aspect-square rounded-lg overflow-hidden border border-white/15">
                       <img src={p.dataUrl} alt="" className="w-full h-full object-cover" />
-                      <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1 bg-black/75 rounded-lg px-1.5 py-1">
+                      <div className="absolute inset-x-1 bottom-1 flex items-center justify-between bg-black/75 rounded-lg px-1.5 py-1">
                         <div className="flex gap-1">
                           <button
                             type="button"
@@ -594,7 +473,7 @@ export const EventFormModal: React.FC<{
             )}
           </div>
 
-          {error && <p className="text-xs text-rose-400 text-center font-semibold">{error}</p>}
+          {error && <p className="text-xs text-rose-300 text-center font-semibold">{error}</p>}
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
             <button
@@ -607,9 +486,9 @@ export const EventFormModal: React.FC<{
             <button
               type="submit"
               disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-amber-400 text-slate-950 text-sm font-bold hover:bg-amber-300 disabled:opacity-60 cursor-pointer"
+              className="px-6 py-2.5 rounded-xl bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] text-[#2c1a24] text-sm font-extrabold disabled:opacity-60 cursor-pointer"
             >
-              {saving ? 'جاري الحفظ...' : isNew ? 'إنشاء الدعوة ونشرها فوراً' : 'حفظ التعديلات'}
+              {saving ? 'جاري الحفظ...' : isNew ? 'إنشاء الدعوة' : 'حفظ التعديلات'}
             </button>
           </div>
         </form>

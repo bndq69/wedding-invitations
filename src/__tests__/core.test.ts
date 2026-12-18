@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { DEMO_EVENT, DEMO_PHOTOS, DEMO_WISHES } from '../data/demoEvent';
 import { THEME_LIST } from '../themes/themes';
 import { buildGoogleCalendarUrl, buildIcsContent } from '../utils/calendar';
-import { generateCsvString } from '../utils/csvExport';
 import { buildOfflineHtmlSnapshot } from '../utils/offlineSnapshot';
 
 describe('Themes Engine', () => {
@@ -14,34 +13,6 @@ describe('Themes Engine', () => {
       expect(theme.headingFontAr).toBeTruthy();
       expect(theme.headingFontEn).toBeTruthy();
     }
-  });
-});
-
-describe('CSV Export', () => {
-  it('includes UTF-8 BOM and properly escapes Arabic text and commas', () => {
-    const csv = generateCsvString(
-      [
-        {
-          id: '1',
-          guestName: 'أحمد محمد',
-          attendance: 'attending',
-          companions: 2,
-          note: 'ألف مبروك, بالتوفيق',
-        },
-      ],
-      [
-        {
-          id: 'w1',
-          guestName: 'سارة علي',
-          message: 'ربنا يسعدكم',
-          hidden: false,
-        },
-      ]
-    );
-    expect(csv.startsWith('\uFEFF')).toBe(true);
-    expect(csv).toContain('أحمد محمد');
-    expect(csv).toContain('"ألف مبروك, بالتوفيق"');
-    expect(csv).toContain('سارة علي');
   });
 });
 

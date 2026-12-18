@@ -18,10 +18,7 @@ export const VenueSection: React.FC<{
   const headingFont = isRtl ? theme.headingFontAr : theme.headingFontEn;
 
   return (
-    <section
-      className="p-6 sm:p-8 border text-center"
-      style={getSectionCardStyle(theme)}
-    >
+    <section className="p-6 sm:p-8 border text-center" style={getSectionCardStyle(theme)}>
       <h2
         className="text-2xl sm:text-3xl font-bold"
         style={{ fontFamily: headingFont, color: theme.accent }}
@@ -57,13 +54,42 @@ export const VenueSection: React.FC<{
         </div>
       </div>
 
+      {(wedding.event.aqedVenueAr || wedding.event.aqedMapsUrl) && (
+        <div
+          className="mt-4 rounded-xl p-4 border flex flex-col sm:flex-row items-center justify-between gap-3 text-right"
+          style={{ backgroundColor: theme.surfaceAlt, borderColor: theme.border }}
+        >
+          <div>
+            <span className="text-xs font-bold" style={{ color: theme.accent }}>
+              {t.aqedLabel}
+            </span>
+            <p className="text-sm font-semibold mt-0.5">
+              {wedding.event.aqedVenueAr || t.aqedLabel}
+              {wedding.event.aqedTimeAr ? ` · ${wedding.event.aqedTimeAr}` : ''}
+            </p>
+          </div>
+          {wedding.event.aqedMapsUrl && (
+            <a
+              href={wedding.event.aqedMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold border whitespace-nowrap"
+              style={{ borderColor: theme.border, color: theme.accent, backgroundColor: theme.surface }}
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              {t.openAqedMaps}
+            </a>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-center gap-3 mt-6">
         {wedding.event.mapsUrl && (
           <a
             href={wedding.event.mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap transition-opacity hover:opacity-90"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap transition-opacity hover:opacity-90"
             style={{ backgroundColor: theme.accent, color: theme.accentText }}
           >
             <MapPin className="w-4 h-4 shrink-0" />
@@ -76,7 +102,7 @@ export const VenueSection: React.FC<{
           href={buildGoogleCalendarUrl(wedding, lang)}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap border transition-opacity hover:opacity-85"
+          className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm whitespace-nowrap border transition-opacity hover:opacity-85"
           style={{
             backgroundColor: theme.surfaceAlt,
             borderColor: theme.border,

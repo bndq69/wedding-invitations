@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import type { ThemeConfig } from '../../themes/themes';
+import type { ParticleEffect } from '../../types/wedding';
 
-interface RosePetal {
+interface Particle {
   x: number;
   y: number;
   vx: number;
@@ -36,36 +37,46 @@ function getThemeRosePalette(theme: ThemeConfig): string[] {
   }
 }
 
-function drawCurvedRosePetal(
+function drawParticle(
   ctx: CanvasRenderingContext2D,
-  size: number,
-  color: string,
-  alpha: number,
-  rot: number,
-  flip: number
+  kind: ParticleEffect,
+  p: Particle
 ) {
   ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.rotate(rot);
-  // Simulate 3D tumbling flutter in the air
-  const scaleY = Math.max(0.28, Math.abs(Math.cos(flip)));
-  ctx.scale(1, scaleY);
+  ctx.globalAlpha = p.isBurst ? Math.max(0, p.alpha * p.life) : p.alpha;
+  ctx.rotate(p.rot);
+  ctx.fillStyle = p.color;
 
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  // Realistic curved rose petal silhouette
-  ctx.moveTo(0, -size);
-  ctx.bezierCurveTo(size * 0.95, -size * 0.85, size * 1.05, size * 0.45, 0, size * 0.95);
-  ctx.bezierCurveTo(-size * 1.05, size * 0.45, -size * 0.95, -size * 0.85, 0, -size);
-  ctx.closePath();
-  ctx.fill();
-
-  // Soft highlight vein on one side of petal
-  ctx.globalAlpha = alpha * 0.28;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.ellipse(-size * 0.2, -size * 0.15, size * 0.25, size * 0.5, 0.2, 0, Math.PI * 2);
-  ctx.fill();
+  if (kind === 'hearts') {
+    const s = p.size * 0.7;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.35);
+    ctx.bezierCurveTo(s, -s * 0.6, s * 1.4, s * 0.5, 0, s * 1.3);
+    ctx.bezierCurveTo(-s * 1.4, s * 0.5, -s, -s * 0.6, 0, s * 0.35);
+    ctx.fill();
+  } else if (kind === 'sparkles') {
+    const r = p.size * 0.75;
+    ctx.beginPath();
+    ctx.moveTo(0, -r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, r);
+    ctx.quadraticCurveTo(0, 0, -r, 0);
+    ctx.quadraticCurveTo(0, 0, 0, -r);
+    ctx.fill();
+  } else if (kind === 'bubbles') {
+    ctx.beginPath();
+    ctx.arc(0, 0, p.size * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const scaleY = Math.max(0.28, Math.abs(Math.cos(p.flip)));
+    ctx.scale(1, scaleY);
+    ctx.beginPath();
+    ctx.moveTo(0, -p.size);
+    ctx.bezierCurveTo(p.size * 0.95, -p.size * 0.85, p.size * 1.05, p.size * 0.45, 0, p.size * 0.95);
+    ctx.bezierCurveTo(-p.size * 1.05, p.size * 0.45, -p.size * 0.95, -p.size * 0.85, 0, -p.size);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -76,19 +87,22 @@ export function triggerJoyBurst(colors?: string[]) {
   burstCallbacks.forEach((cb) => cb(colors));
 }
 
-export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) => {
+export const CelebrationEffects: React.FC<{
+  theme: ThemeConfig;
+  effect?: ParticleEffect;
+}> = ({ theme, effect = 'petals' }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const burstPetalsRef = useRef<RosePetal[]>([]);
+  const burstRef = useRef<Particle[]>([]);
 
   useEffect(() => {
+    if (effect === 'none') return;
     const palette = getThemeRosePalette(theme);
 
     const addShower = (customColors?: string[]) => {
       const colors = customColors && customColors.length > 0 ? customColors : palette;
       const w = window.innerWidth;
       const h = window.innerHeight;
-      // Shower rose petals thrown from top & upper sides like wedding guests showering the bride
-      for (let i = 0; i < 75; i++) {
+      for (let i = 0; i < 70; i++) {
         const fromLeft = i % 3 === 0;
         const fromRight = i % 3 === 1;
         const startX = fromLeft
@@ -96,7 +110,8 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
           : fromRight
             ? w * (0.7 + Math.random() * 0.3)
             : w * (0.15 + Math.random() * 0.7);
-        const startY = fromLeft || fromRight ? h * (0.05 + Math.random() * 0.25) : -20 - Math.random() * 80;
+        const startY =
+          fromLeft || fromRight ? h * (0.05 + Math.random() * 0.25) : -20 - Math.random() * 80;
         const vx = fromLeft
           ? 2 + Math.random() * 3.5
           : fromRight
@@ -104,7 +119,7 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
             : (Math.random() - 0.5) * 3;
         const vy = 1.6 + Math.random() * 2.8;
 
-        burstPetalsRef.current.push({
+        burstRef.current.push({
           x: startX,
           y: startY,
           vx,
@@ -127,9 +142,10 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
     return () => {
       burstCallbacks.delete(addShower);
     };
-  }, [theme]);
+  }, [theme, effect]);
 
   useEffect(() => {
+    if (effect === 'none') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -147,24 +163,28 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
     window.addEventListener('resize', onResize);
 
     const palette = getThemeRosePalette(theme);
-    const ambientCount = width < 640 ? 20 : 34;
+    const ambientCount = width < 640 ? 22 : 34;
 
-    const ambientPetals: RosePetal[] = Array.from({ length: ambientCount }, (_, i) => ({
-      x: Math.random() * width,
-      y: Math.random() * height,
-      vx: (Math.random() - 0.5) * 0.6,
-      vy: 0.9 + Math.random() * 1.1,
-      size: 6.5 + Math.random() * 6,
-      rot: Math.random() * Math.PI * 2,
-      vRot: (Math.random() - 0.5) * 0.03,
-      flip: Math.random() * Math.PI * 2,
-      vFlip: 0.03 + Math.random() * 0.04,
-      swayPhase: Math.random() * Math.PI * 2,
-      color: palette[i % palette.length],
-      alpha: 0.48 + Math.random() * 0.32,
-      isBurst: false,
-      life: 1,
-    }));
+    const ambient: Particle[] = Array.from({ length: ambientCount }, (_, i) => {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.35 + Math.random() * 0.75;
+      return {
+        x: Math.random() * width,
+        y: Math.random() * height,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        size: 6.5 + Math.random() * 5.5,
+        rot: Math.random() * Math.PI * 2,
+        vRot: (Math.random() - 0.5) * 0.03,
+        flip: Math.random() * Math.PI * 2,
+        vFlip: 0.03 + Math.random() * 0.04,
+        swayPhase: Math.random() * Math.PI * 2,
+        color: palette[i % palette.length],
+        alpha: 0.45 + Math.random() * 0.35,
+        isBurst: false,
+        life: 1,
+      };
+    });
 
     let t = 0;
     let rafId = 0;
@@ -173,47 +193,47 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
       t += 0.025;
       ctx.clearRect(0, 0, width, height);
 
-      // Continuous falling rose petals across the invitation
-      for (const p of ambientPetals) {
-        p.x += p.vx + Math.sin(t + p.swayPhase) * 0.65;
-        p.y += p.vy;
+      for (const p of ambient) {
+        // Random multi-directional meandering drift instead of linear top-to-bottom rain
+        p.x += p.vx + Math.sin(t + p.swayPhase) * 0.45;
+        p.y += p.vy + Math.cos(t * 0.85 + p.swayPhase) * 0.45;
         p.rot += p.vRot;
         p.flip += p.vFlip;
 
-        if (p.y > height + 20) {
-          p.y = -20;
-          p.x = Math.random() * width;
-        }
-        if (p.x > width + 20) p.x = -16;
-        if (p.x < -20) p.x = width + 16;
+        if (p.y > height + 20) p.y = -18;
+        if (p.y < -20) p.y = height + 18;
+        if (p.x > width + 20) p.x = -18;
+        if (p.x < -20) p.x = width + 18;
 
         ctx.save();
         ctx.translate(p.x, p.y);
-        drawCurvedRosePetal(ctx, p.size, p.color, p.alpha, p.rot, p.flip);
+        if (effect === 'sparkles') {
+          const twinkle = 0.45 + 0.55 * Math.abs(Math.sin(t * 1.6 + p.swayPhase));
+          drawParticle(ctx, effect, { ...p, alpha: p.alpha * twinkle });
+        } else {
+          drawParticle(ctx, effect, p);
+        }
         ctx.restore();
       }
 
-      // Bridal shower burst petals
-      const remaining: RosePetal[] = [];
-      for (const b of burstPetalsRef.current) {
+      const remaining: Particle[] = [];
+      for (const b of burstRef.current) {
         b.x += b.vx + Math.sin(t * 1.4 + b.swayPhase) * 0.75;
         b.y += b.vy;
         b.vy = Math.min(3.4, b.vy + 0.025);
         b.vx *= 0.992;
         b.rot += b.vRot;
         b.flip += b.vFlip;
-        if (b.y > height * 0.8) {
-          b.life -= 0.02;
-        }
+        if (b.y > height * 0.8) b.life -= 0.02;
         if (b.life <= 0 || b.y > height + 30) continue;
 
         ctx.save();
         ctx.translate(b.x, b.y);
-        drawCurvedRosePetal(ctx, b.size, b.color, Math.max(0, b.alpha * b.life), b.rot, b.flip);
+        drawParticle(ctx, effect, b);
         ctx.restore();
         remaining.push(b);
       }
-      burstPetalsRef.current = remaining;
+      burstRef.current = remaining;
 
       rafId = window.requestAnimationFrame(draw);
     };
@@ -223,7 +243,9 @@ export const CelebrationEffects: React.FC<{ theme: ThemeConfig }> = ({ theme }) 
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
     };
-  }, [theme]);
+  }, [theme, effect]);
+
+  if (effect === 'none') return null;
 
   return (
     <canvas

@@ -3,9 +3,14 @@ import type { RsvpEntry, WeddingEvent, WeddingPhoto, WishEntry } from '../types/
 const base = import.meta.env.BASE_URL || '/';
 
 export const DEMO_EVENT: WeddingEvent = {
-  slug: 'demo-ahmed-sara',
+  slug: 'demo',
   status: 'active',
   theme: 'royal-gold',
+  nameFont: 'ruqaa',
+  frameStyle: 'royal-gold',
+  particleEffect: 'petals',
+  audioMode: 'preset',
+  audioTrack: 'zaffah',
   defaultLang: 'ar',
   couple: {
     groomAr: 'أحمد',
@@ -22,8 +27,26 @@ export const DEMO_EVENT: WeddingEvent = {
     cityAr: 'القاهرة، مصر',
     cityEn: 'Cairo, Egypt',
     mapsUrl: 'https://maps.google.com/?q=30.0444,31.2357',
+    aqedMapsUrl: 'https://maps.google.com/?q=30.0480,31.2400',
+    aqedVenueAr: 'مسجد الشرطة — التجمع الخامس',
+    aqedTimeAr: 'العصر · ٤:٠٠ مساءً',
     welcomeAr: 'نتشرف بدعوتكم لحضور حفل زفافنا ومشاركتنا أجمل ليالي العمر، فرحتنا تكتمل بحضوركم',
     welcomeEn: 'Together with our families, we warmly invite you to share in our joy and celebrate our wedding day',
+  },
+  schedule: [
+    { time: '04:00 م', titleAr: 'عقد القران', titleEn: 'Aqed Qiran Ceremony' },
+    { time: '07:30 م', titleAr: 'استقبال الضيوف', titleEn: 'Guest Reception' },
+    { time: '08:30 م', titleAr: 'الزفة ودخول العرسان', titleEn: 'Zaffa & Couple Entrance' },
+    { time: '09:45 م', titleAr: 'العشاء والتصوير التذكاري', titleEn: 'Dinner & Photos' },
+  ],
+  guidelines: [
+    { textAr: 'تأكيد الحضور المسبق يساعدنا على حسن استقبالكم', textEn: 'Early RSVP helps us prepare for your welcome' },
+    { textAr: 'نتمنى لكم سهرة سعيدة وهادئة، اصطحاب الأطفال غير متاح', textEn: 'Adults-only celebration kindly appreciated' },
+  ],
+  features: {
+    rsvp: true,
+    wishes: true,
+    guestLinks: true,
   },
 };
 
