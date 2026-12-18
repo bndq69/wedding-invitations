@@ -179,11 +179,15 @@ export const ThemeHeroCorners: React.FC<{
     <>
       {/* Architectural Top Arch / Crest Header */}
       <div
-        className="pointer-events-none select-none absolute inset-x-3 opacity-85"
+        className="pointer-events-none select-none absolute inset-x-3 flex justify-center opacity-85"
         style={{ top: topPos }}
         aria-hidden="true"
-        dangerouslySetInnerHTML={{ __html: topCapSvg }}
-      />
+      >
+        <div
+          className="w-full max-w-[220px] sm:max-w-[260px]"
+          dangerouslySetInnerHTML={{ __html: topCapSvg }}
+        />
+      </div>
 
       {/* Physical Left/Right placement guarantees zero RTL inversion */}
       {!isArchTop && (

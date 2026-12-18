@@ -8,19 +8,28 @@ import {
   ExternalLink,
   Loader2,
   LogOut,
+  MessageCircle,
   Plus,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { EventFormModal } from '../components/admin/EventFormModal';
+import { PushToggleButton } from '../components/PushToggleButton';
 import {
   adminLogin,
   deleteAdminEvent,
   getAdminEvents,
+  getAdminStats,
+  getPublicConfig,
   updateAdminEvent,
+  updateAdminSettings,
+  type AdminVisitStats,
 } from '../services/api';
-import { THEMES } from '../themes/themes';
-import type { EventStatus, WeddingEvent } from '../types/wedding';
+import { LANDING_PALETTE_COLORS } from '../data/demoEvent';
+import { THEME_LIST, THEMES } from '../themes/themes';
+import type { CustomColors, EventStatus, ThemeId, WeddingEvent } from '../types/wedding';
+import { normalizeWhatsAppNumber } from '../utils/pushNotifications';
+import { setRobotsNoIndex } from '../utils/seo';
 
 const ADMIN_TOKEN_KEY = 'far7ty_admin_token';
 
@@ -31,6 +40,10 @@ export const AdminPage: React.FC = () => {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [events, setEvents] = useState<WeddingEvent[]>([]);
+  const [visitStats, setVisitStats] = useState<AdminVisitStats | null>(null);
+  const [demoChoice, setDemoChoice] = useState<string>('landing');
+  const [savingDemoTheme, setSavingDemoTheme] = useState(false);
+  const [demoThemeSaved, setDemoThemeSaved] = useState(false);
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [filter, setFilter] = useState<'all' | EventStatus>('all');
   const [modalEvent, setModalEvent] = useState<WeddingEvent | null | undefined>(undefined);
@@ -41,13 +54,22 @@ export const AdminPage: React.FC = () => {
     document.title = 'فرحتي — لوحة تحكم الأدمن';
     document.documentElement.lang = 'ar';
     document.documentElement.dir = 'rtl';
+    return setRobotsNoIndex(true);
   }, []);
 
   const refreshEvents = useCallback(async (authToken: string) => {
     setLoadingEvents(true);
     try {
-      const list = await getAdminEvents(authToken);
+      const [list, stats, cfg] = await Promise.all([
+        getAdminEvents(authToken),
+        getAdminStats(authToken).catch(() => null),
+        getPublicConfig().catch(() => null),
+      ]);
       setEvents(list);
+      if (stats) setVisitStats(stats);
+      if (cfg?.demoTheme) {
+        setDemoChoice(cfg.demoCustomColors ? 'landing' : cfg.demoTheme);
+      }
     } catch {
       sessionStorage.removeItem(ADMIN_TOKEN_KEY);
       setToken(null);
@@ -84,11 +106,50 @@ export const AdminPage: React.FC = () => {
     setEvents([]);
   };
 
-  const handleActivate = async (slug: string) => {
+  const buildCoupleWhatsAppUrl = (ev: WeddingEvent): string | null => {
+    const phone = normalizeWhatsAppNumber(ev.whatsappContact || '');
+    if (!phone) return null;
+    const guestUrl = `${window.location.origin}/${ev.slug}`;
+    const dashUrl = `${window.location.origin}/${ev.slug}/dashboard`;
+    const msg = `ألف مبروك ${ev.couple.groomAr} و ${ev.couple.brideAr}!\nتم تفعيل دعوتكم الرقمية بنجاح على منصة فرحتي:\nرابط الدعوة للضيوف: ${guestUrl}\nرابط لوحة متابعة الحضور والتهاني: ${dashUrl}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
+  };
+
+  const handleActivate = async (ev: WeddingEvent) => {
     if (!token) return;
-    await updateAdminEvent(slug, { status: 'active' }, token);
+    await updateAdminEvent(ev.slug, { status: 'active' }, token);
     setEvents((prev) =>
-      prev.map((ev) => (ev.slug === slug ? { ...ev, status: 'active' } : ev))
+      prev.map((item) => (item.slug === ev.slug ? { ...item, status: 'active' } : item))
+    );
+    const waUrl = buildCoupleWhatsAppUrl(ev);
+    if (waUrl) {
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleSaveDemoTheme = async () => {
+    if (!token) return;
+    setSavingDemoTheme(true);
+    setDemoThemeSaved(false);
+    try {
+      const demoTheme: ThemeId =
+        demoChoice === 'landing' ? 'royal-gold' : (demoChoice as ThemeId);
+      const demoCustomColors: CustomColors | null =
+        demoChoice === 'landing' ? LANDING_PALETTE_COLORS : null;
+      await updateAdminSettings({ demoTheme, demoCustomColors }, token);
+      setDemoThemeSaved(true);
+      window.setTimeout(() => setDemoThemeSaved(false), 2500);
+    } finally {
+      setSavingDemoTheme(false);
+    }
+  };
+
+  const handleToggleShowcase = async (ev: WeddingEvent) => {
+    if (!token) return;
+    const nextValue = ev.showInShowcase === false;
+    await updateAdminEvent(ev.slug, { showInShowcase: nextValue }, token);
+    setEvents((prev) =>
+      prev.map((item) => (item.slug === ev.slug ? { ...item, showInShowcase: nextValue } : item))
     );
   };
 
@@ -176,10 +237,11 @@ export const AdminPage: React.FC = () => {
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[#e7c48a] font-bold">
             <ShieldCheck className="w-5 h-5" />
-            <h1 className="text-lg sm:text-xl">إدارة منصة فرحتي (Cloudflare D1 + R2)</h1>
+            <h1 className="text-lg sm:text-xl">إدارة منصة فرحتي (Cloudflare D1)</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <PushToggleButton token={token} variant="dark" />
             <Link
               to="/"
               className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
@@ -207,6 +269,62 @@ export const AdminPage: React.FC = () => {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 pt-6 space-y-5">
+        {visitStats && (
+          <section className="rounded-2xl border border-[#c99a5c]/30 bg-[#2d0f25] p-4 space-y-3">
+            <h2 className="text-sm font-extrabold text-[#e7c48a]">إحصائيات الزيارات</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-center">
+              {[
+                { label: 'إجمالي الزيارات', value: visitStats.totalViews },
+                { label: 'زيارات اليوم', value: visitStats.todayViews },
+                { label: 'الرئيسية', value: visitStats.homeViews },
+                { label: 'الاستوديو', value: visitStats.studioViews },
+                { label: 'الديمو', value: visitStats.demoViews },
+                { label: 'الدعوات', value: visitStats.eventViews },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  className="rounded-xl border border-white/10 bg-[#1f0a19]/70 px-3 py-2.5"
+                >
+                  <div className="text-lg font-extrabold text-[#e7c48a] tabular-nums">
+                    {stat.value}
+                  </div>
+                  <div className="text-[11px] text-white/75">{stat.label}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="rounded-2xl border border-[#c99a5c]/30 bg-[#2d0f25] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-[#e7c48a]">ثيم الدعوة التجريبية (/demo)</h2>
+            <p className="text-[11px] text-white/70">غيّر شكل الدعوة التجريبية للزوار في أي وقت</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="اختيار ثيم الدعوة التجريبية"
+              value={demoChoice}
+              onChange={(e) => setDemoChoice(e.target.value)}
+              className="min-h-[38px] rounded-xl border border-white/15 bg-[#1f0a19] px-3 text-xs font-bold text-white outline-none"
+            >
+              <option value="landing">ألوان الصفحة (برغندي وذهبي)</option>
+              {THEME_LIST.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.nameAr}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleSaveDemoTheme}
+              disabled={savingDemoTheme}
+              className="min-h-[38px] rounded-xl bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] px-4 text-xs font-extrabold text-[#2c1a24] cursor-pointer disabled:opacity-60"
+            >
+              {savingDemoTheme ? 'جاري الحفظ...' : demoThemeSaved ? 'تم الحفظ ✓' : 'حفظ الثيم'}
+            </button>
+          </div>
+        </section>
+
         <div className="flex flex-wrap gap-2">
           {(
             [
@@ -297,12 +415,37 @@ export const AdminPage: React.FC = () => {
                       {ev.status === 'pending' && (
                         <button
                           type="button"
-                          onClick={() => handleActivate(ev.slug)}
+                          onClick={() => handleActivate(ev)}
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>تفعيل</span>
+                          <span>{ev.whatsappContact ? 'تفعيل وإرسال واتساب' : 'تفعيل'}</span>
                         </button>
+                      )}
+                      {ev.status === 'archived' && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleShowcase(ev)}
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                            ev.showInShowcase !== false
+                              ? 'bg-[#c99a5c]/20 border-[#e7c48a]/40 text-[#e7c48a]'
+                              : 'bg-white/5 border-white/15 text-white/60'
+                          }`}
+                        >
+                          {ev.showInShowcase !== false ? 'معروض بالرئيسية' : 'مخفي من المعرض'}
+                        </button>
+                      )}
+                      {ev.status === 'active' && buildCoupleWhatsAppUrl(ev) && (
+                        <a
+                          href={buildCoupleWhatsAppUrl(ev) as string}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`إرسال رابط ${ev.slug} على واتساب`}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-200 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>واتساب</span>
+                        </a>
                       )}
                       <button
                         type="button"

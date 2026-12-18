@@ -46,13 +46,33 @@ import {
 import { FRAME_OPTIONS, NAME_FONT_MAP, resolveTheme, THEME_LIST } from '../themes/themes';
 import type { NameFont, ParticleEffect, ThemeId } from '../types/wedding';
 import { compressImageFile, dataUrlToBlob } from '../utils/imageCompress';
+import { normalizeWhatsAppNumber } from '../utils/pushNotifications';
+import { recordSessionVisit } from '../utils/trackVisit';
 import { AUDIO_TRACKS, weddingAudio, type AudioPlaybackState } from '../utils/weddingAudio';
 
-const QUICK_GUIDELINES = [
-  'ممنوع اصطحاب الأطفال',
-  'الالتزام بالملابس الرسمية',
-  'يُرجى الحضور قبل الموعد بنصف ساعة',
-  'عدم التصوير بالفلاش',
+const MAX_AUDIO_BYTES = 1800 * 1024;
+
+const QUICK_GUIDELINES: Array<{ textAr: string; textEn: string }> = [
+  {
+    textAr: 'نتمنى لكم سهرة هادئة ومريحة، الحفل للكبار فقط',
+    textEn: 'We wish you a calm and joyful evening; this is an adults-only celebration',
+  },
+  {
+    textAr: 'نُقدّر حضوركم في الموعد لنبدأ فرحتنا معاً',
+    textEn: 'We truly appreciate your punctual arrival so we can begin together',
+  },
+  {
+    textAr: 'نتمنى الالتزام بإطلالة رسمية أنيقة تناسب أجواء الليلة',
+    textEn: 'Formal, elegant attire is warmly appreciated for the evening',
+  },
+  {
+    textAr: 'نرجو الاستمتاع باللحظة دون استخدام الفلاش أثناء التصوير',
+    textEn: 'Please enjoy the moment without flash photography',
+  },
+  {
+    textAr: 'تأكيد حضوركم المبكر يساعدنا في حسن استقبالكم',
+    textEn: 'Early RSVP helps us prepare the warmest welcome for you',
+  },
 ];
 
 const STEPS = [
@@ -71,16 +91,38 @@ const PARTICLES: Array<{ id: ParticleEffect; label: string }> = [
   { id: 'none', label: 'بدون تأثير' },
 ];
 
+function parseScheduleMinutes(raw: string): number | null {
+  if (!raw) return null;
+  const western = raw.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
+  const match = western.match(/(\d{1,2})\s*:\s*(\d{2})\s*(ص|م|AM|PM)?/i);
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = (match[3] || '').toLowerCase();
+  if (Number.isNaN(hours) || Number.isNaN(minutes) || minutes > 59) return null;
+  if (meridiem === 'م' || meridiem === 'pm') {
+    if (hours < 12) hours += 12;
+  } else if (meridiem === 'ص' || meridiem === 'am') {
+    if (hours === 12) hours = 0;
+  }
+  if (hours > 23) return null;
+  return hours * 60 + minutes;
+}
+
 export const StudioPage: React.FC = () => {
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState<StudioDraft>(() => loadStudioDraft());
   const [showOptionalDetails, setShowOptionalDetails] = useState(false);
   const [showCustomColors, setShowCustomColors] = useState(Boolean(draft.customColors));
-  const [slugStatus, setSlugStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle');
+  const [slugStatus, setSlugStatus] = useState<
+    'idle' | 'checking' | 'available' | 'taken' | 'reserved' | 'invalid'
+  >('idle');
+  const [audioUploadError, setAudioUploadError] = useState('');
   const [customAudioFile, setCustomAudioFile] = useState<File | null>(null);
   const [audioState, setAudioState] = useState<AudioPlaybackState>(() => weddingAudio.getState());
   const [compressingPhotos, setCompressingPhotos] = useState(false);
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const [isTyping, setIsTyping] = useState(false);
   const [copiedField, setCopiedField] = useState<'link' | 'instapay' | null>(null);
 
   // Step 5 reservation state
@@ -101,6 +143,7 @@ export const StudioPage: React.FC = () => {
     document.title = 'فرحتي — استوديو تصميم الدعوة';
     document.documentElement.lang = 'ar';
     document.documentElement.dir = 'rtl';
+    recordSessionVisit('studio');
     getPublicConfig().then(setPublicConfig).catch(() => {});
     const unsubAudio = weddingAudio.subscribeState(setAudioState);
     return () => {
@@ -112,6 +155,30 @@ export const StudioPage: React.FC = () => {
   useEffect(() => {
     saveStudioDraft(draft);
   }, [draft]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [step]);
+
+  useEffect(() => {
+    const isEditable = (el: EventTarget | null) =>
+      el instanceof HTMLElement &&
+      (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+    const onFocusIn = (e: FocusEvent) => {
+      if (isEditable(e.target)) setIsTyping(true);
+    };
+    const onFocusOut = () => {
+      window.setTimeout(() => {
+        if (!isEditable(document.activeElement)) setIsTyping(false);
+      }, 60);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
 
   useEffect(() => {
     if (!mobilePreviewOpen) return;
@@ -138,7 +205,8 @@ export const StudioPage: React.FC = () => {
       try {
         const res = await checkSlugAvailability(clean);
         if (res.available) setSlugStatus('available');
-        else if (res.reason === 'invalid_format' || res.reason === 'reserved') setSlugStatus('invalid');
+        else if (res.reason === 'reserved') setSlugStatus('reserved');
+        else if (res.reason === 'invalid_format') setSlugStatus('invalid');
         else setSlugStatus('taken');
       } catch {
         setSlugStatus('idle');
@@ -194,6 +262,29 @@ export const StudioPage: React.FC = () => {
     updateDraft('schedule', next);
   };
 
+  const isScheduleOutOfOrder = (() => {
+    let prev: number | null = null;
+    for (const item of draft.schedule) {
+      const mins = parseScheduleMinutes(item.time);
+      if (mins === null) continue;
+      if (prev !== null && mins < prev) return true;
+      prev = mins;
+    }
+    return false;
+  })();
+
+  const sortScheduleByTime = () => {
+    const sorted = [...draft.schedule].sort((a, b) => {
+      const am = parseScheduleMinutes(a.time);
+      const bm = parseScheduleMinutes(b.time);
+      if (am === null && bm === null) return 0;
+      if (am === null) return 1;
+      if (bm === null) return -1;
+      return am - bm;
+    });
+    updateDraft('schedule', sorted);
+  };
+
   const handleSubmitReservation = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
@@ -206,8 +297,20 @@ export const StudioPage: React.FC = () => {
       setErrorMsg('من فضلك أدخل تاريخ الفرح واسم القاعة.');
       return;
     }
-    if (slugStatus === 'taken' || slugStatus === 'invalid') {
-      setErrorMsg('يرجى اختيار رابط مختصر متاح وصالح (حروف إنجليزية وأرقام وشرطة - فقط).');
+    if (slugStatus === 'reserved') {
+      setErrorMsg('هذا الرابط محجوز ولا يمكن استخدامه، اختر اسماً آخر.');
+      return;
+    }
+    if (slugStatus === 'taken') {
+      setErrorMsg('هذا الرابط محجوز بالفعل، اختر اسماً آخر.');
+      return;
+    }
+    if (slugStatus === 'invalid') {
+      setErrorMsg('يرجى اختيار رابط مختصر صالح (حروف إنجليزية صغيرة وأرقام وشرطة - فقط).');
+      return;
+    }
+    if (!draft.whatsappContact.trim()) {
+      setErrorMsg('من فضلك أدخل رقم الواتساب للتواصل والتفعيل.');
       return;
     }
     if (dashboardPassword.length < 6) {
@@ -443,6 +546,7 @@ export const StudioPage: React.FC = () => {
                     type="text"
                     value={draft.groomAr}
                     onChange={(e) => updateDraft('groomAr', e.target.value)}
+                    placeholder="اكتب اسم العريس"
                     className="w-full rounded-xl border border-[#c99a5c]/40 px-4 py-2.5 text-sm outline-none focus:border-[#3b1230]"
                   />
                 </div>
@@ -455,7 +559,36 @@ export const StudioPage: React.FC = () => {
                     type="text"
                     value={draft.brideAr}
                     onChange={(e) => updateDraft('brideAr', e.target.value)}
+                    placeholder="اكتب اسم العروسة"
                     className="w-full rounded-xl border border-[#c99a5c]/40 px-4 py-2.5 text-sm outline-none focus:border-[#3b1230]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="groom-en" className="mb-1.5 block text-xs font-bold text-[#7a6470]">
+                    اسم العريس بالإنجليزي (اختياري)
+                  </label>
+                  <input
+                    id="groom-en"
+                    type="text"
+                    dir="ltr"
+                    value={draft.groomEn}
+                    onChange={(e) => updateDraft('groomEn', e.target.value)}
+                    placeholder="Groom name (optional)"
+                    className="w-full rounded-xl border border-[#c99a5c]/35 px-4 py-2 text-sm outline-none focus:border-[#3b1230]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="bride-en" className="mb-1.5 block text-xs font-bold text-[#7a6470]">
+                    اسم العروسة بالإنجليزي (اختياري)
+                  </label>
+                  <input
+                    id="bride-en"
+                    type="text"
+                    dir="ltr"
+                    value={draft.brideEn}
+                    onChange={(e) => updateDraft('brideEn', e.target.value)}
+                    placeholder="Bride name (optional)"
+                    className="w-full rounded-xl border border-[#c99a5c]/35 px-4 py-2 text-sm outline-none focus:border-[#3b1230]"
                   />
                 </div>
               </div>
@@ -478,7 +611,7 @@ export const StudioPage: React.FC = () => {
                         e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')
                       )
                     }
-                    placeholder="ahmed-sara"
+                    placeholder="omar-nadia"
                     className="w-full px-3 py-2.5 text-sm outline-none"
                   />
                 </div>
@@ -486,6 +619,7 @@ export const StudioPage: React.FC = () => {
                   {slugStatus === 'checking' && <span className="text-[#7a6470]">جاري التحقق من توفر الرابط...</span>}
                   {slugStatus === 'available' && <span className="text-emerald-700">هذا الرابط متاح للحجز</span>}
                   {slugStatus === 'taken' && <span className="text-red-600">هذا الرابط محجوز بالفعل، اختر اسماً آخر</span>}
+                  {slugStatus === 'reserved' && <span className="text-red-600">هذا الرابط محجوز ولا يمكن استخدامه</span>}
                   {slugStatus === 'invalid' && (
                     <span className="text-amber-700">استخدم حروفاً إنجليزية صغيرة أو أرقاماً أو (-) على الأقل 3 خانات</span>
                   )}
@@ -519,6 +653,7 @@ export const StudioPage: React.FC = () => {
                     type="text"
                     value={draft.cityAr}
                     onChange={(e) => updateDraft('cityAr', e.target.value)}
+                    placeholder="مثال: الإسكندرية، بورسعيد، المنصورة..."
                     className="w-full rounded-xl border border-[#c99a5c]/40 px-4 py-2.5 text-sm outline-none focus:border-[#3b1230]"
                   />
                 </div>
@@ -533,6 +668,7 @@ export const StudioPage: React.FC = () => {
                   type="text"
                   value={draft.venueAr}
                   onChange={(e) => updateDraft('venueAr', e.target.value)}
+                  placeholder="اكتب اسم القاعة أو الفندق"
                   className="w-full rounded-xl border border-[#c99a5c]/40 px-4 py-2.5 text-sm outline-none focus:border-[#3b1230]"
                 />
               </div>
@@ -610,6 +746,82 @@ export const StudioPage: React.FC = () => {
                       onChange={(e) => updateDraft('welcomeAr', e.target.value)}
                       className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
                     />
+                  </div>
+                  <div className="border-t border-[#c99a5c]/20 pt-3 space-y-3">
+                    <p className="text-[11px] font-bold text-[#7a6470]">
+                      تفاصيل نسخة الإنجليزي (اختيارية — لو سبتها فاضية هتظهر بالعربي)
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="venue-en" className="mb-1 block text-xs font-bold">
+                          اسم القاعة بالإنجليزي
+                        </label>
+                        <input
+                          id="venue-en"
+                          type="text"
+                          dir="ltr"
+                          value={draft.venueEn}
+                          onChange={(e) => updateDraft('venueEn', e.target.value)}
+                          placeholder="Hall / Venue name"
+                          className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="city-en" className="mb-1 block text-xs font-bold">
+                          المدينة بالإنجليزي
+                        </label>
+                        <input
+                          id="city-en"
+                          type="text"
+                          dir="ltr"
+                          value={draft.cityEn}
+                          onChange={(e) => updateDraft('cityEn', e.target.value)}
+                          placeholder="City, Egypt"
+                          className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="aqed-venue-en" className="mb-1 block text-xs font-bold">
+                          مكان عقد القران بالإنجليزي
+                        </label>
+                        <input
+                          id="aqed-venue-en"
+                          type="text"
+                          dir="ltr"
+                          value={draft.aqedVenueEn}
+                          onChange={(e) => updateDraft('aqedVenueEn', e.target.value)}
+                          placeholder="Mosque / Venue name"
+                          className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="aqed-time-en" className="mb-1 block text-xs font-bold">
+                          وقت عقد القران بالإنجليزي
+                        </label>
+                        <input
+                          id="aqed-time-en"
+                          type="text"
+                          dir="ltr"
+                          value={draft.aqedTimeEn}
+                          onChange={(e) => updateDraft('aqedTimeEn', e.target.value)}
+                          placeholder="4:00 PM"
+                          className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="welcome-en" className="mb-1 block text-xs font-bold">
+                        رسالة الترحيب بالإنجليزي
+                      </label>
+                      <textarea
+                        id="welcome-en"
+                        dir="ltr"
+                        rows={2}
+                        value={draft.welcomeEn}
+                        onChange={(e) => updateDraft('welcomeEn', e.target.value)}
+                        className="w-full rounded-xl border border-[#c99a5c]/40 bg-white px-3 py-2 text-sm outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               )}
@@ -896,11 +1108,16 @@ export const StudioPage: React.FC = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-xs font-bold text-[#3b1230]">
-                        أو ارفع أغنية خاصة بكم (MP3 / OGG — حتى 8 ميجا)
+                        أو ارفع أغنية خاصة بكم (MP3 / OGG — حتى 1.75 ميجا)
                       </p>
                       <p className="mt-0.5 text-[11px] text-[#7a6470]">
                         يمكنكم سماعها فوراً قبل الحجز
                       </p>
+                      {audioUploadError && (
+                        <p role="alert" className="mt-1 text-[11px] font-bold text-red-600">
+                          {audioUploadError}
+                        </p>
+                      )}
                     </div>
                     <label
                       htmlFor="custom-audio"
@@ -915,6 +1132,14 @@ export const StudioPage: React.FC = () => {
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           if (f) {
+                            if (f.size > MAX_AUDIO_BYTES) {
+                              setAudioUploadError(
+                                'حجم الملف أكبر من 1.75 ميجا — اختر مقطعاً أقصر أو مضغوطاً.'
+                              );
+                              e.target.value = '';
+                              return;
+                            }
+                            setAudioUploadError('');
                             setCustomAudioFile(f);
                             updateDraft('audioMode', 'custom');
                             weddingAudio.previewCustomFile(f);
@@ -1027,17 +1252,33 @@ export const StudioPage: React.FC = () => {
               <div>
                 <div className="mb-2.5 flex items-center justify-between">
                   <p className="text-sm font-bold">برنامج ومواعيد اليوم</p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateDraft('schedule', [...draft.schedule, { time: '10:00 م', titleAr: '' }])
-                    }
-                    className="inline-flex items-center gap-1 rounded-full bg-[#f5ead9] px-3 py-1.5 text-xs font-bold text-[#3b1230]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    إضافة فقرة
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {isScheduleOutOfOrder && (
+                      <button
+                        type="button"
+                        onClick={sortScheduleByTime}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                      >
+                        ترتيب تلقائي بالوقت
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft('schedule', [...draft.schedule, { time: '10:00 م', titleAr: '' }])
+                      }
+                      className="inline-flex items-center gap-1 rounded-full bg-[#f5ead9] px-3 py-1.5 text-xs font-bold text-[#3b1230]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      إضافة فقرة
+                    </button>
+                  </div>
                 </div>
+                {isScheduleOutOfOrder && (
+                  <p role="status" className="mb-2.5 rounded-xl border border-amber-400/40 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
+                    لاحظنا إن بعض الفقرات مش مرتبة حسب الوقت — تقدر تضغط «ترتيب تلقائي بالوقت» أو تعيد ترتيبها يدوياً.
+                  </p>
+                )}
                 <div className="space-y-2.5">
                   {draft.schedule.map((item, idx) => (
                     <div
@@ -1190,16 +1431,21 @@ export const StudioPage: React.FC = () => {
                 {/* Quick suggestion chips for brides */}
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {QUICK_GUIDELINES.filter(
-                    (q) => !draft.guidelines.some((g) => g.textAr.trim() === q)
+                    (q) => !draft.guidelines.some((g) => g.textAr.trim() === q.textAr)
                   ).map((q) => (
                     <button
-                      key={q}
+                      key={q.textAr}
                       type="button"
-                      onClick={() => updateDraft('guidelines', [...draft.guidelines, { textAr: q }])}
+                      onClick={() =>
+                        updateDraft('guidelines', [
+                          ...draft.guidelines,
+                          { textAr: q.textAr, textEn: q.textEn },
+                        ])
+                      }
                       className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-[#c99a5c]/35 bg-[#fbf6ee] px-3 py-1 text-[11px] font-bold text-[#3b1230] transition hover:border-[#b0526b]"
                     >
-                      <Plus className="h-3 w-3 text-[#b0526b]" />
-                      {q}
+                      <Plus className="h-3 w-3 shrink-0 text-[#b0526b]" />
+                      <span>{q.textAr}</span>
                     </button>
                   ))}
                 </div>
@@ -1228,6 +1474,11 @@ export const StudioPage: React.FC = () => {
                   <h3 className="text-lg font-extrabold text-emerald-900">
                     تم حجز رابط دعوتكم بنجاح!
                   </h3>
+                  <div className="flex justify-center">
+                    <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-100 px-3.5 py-1 text-xs font-extrabold text-amber-900">
+                      الحالة: في انتظار التفعيل
+                    </span>
+                  </div>
                   <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-emerald-800">
                     <span>الرابط الخاص بكم:</span>
                     <strong dir="ltr">
@@ -1249,12 +1500,12 @@ export const StudioPage: React.FC = () => {
                   </div>
 
                   <div className="rounded-xl border border-[#c99a5c]/40 bg-white p-4 text-sm text-[#2c1a24]">
-                    <p className="font-bold text-[#3b1230]">خطوة التفعيل عبر واتساب</p>
+                    <p className="font-bold text-[#3b1230]">خطوة التفعيل عبر واتساب (InstaPay)</p>
                     <p className="mt-1 text-xs text-[#7a6470]">
-                      أرسلوا لنا رسالة بتفاصيل الدعوة على واتساب لتفعيل الرابط فوراً والرد على أي استفسار.
+                      أرسلوا لنا رسالة بتفاصيل الدعوة على واتساب لإتمام التفعيل عبر إنستاباي.
                     </p>
                     <a
-                      href={`https://wa.me/${publicConfig.whatsappNumber || ''}?text=${encodeURIComponent(
+                      href={`https://wa.me/${normalizeWhatsAppNumber(publicConfig.whatsappNumber || '')}?text=${encodeURIComponent(
                         `مرحباً فرحتي، قمت بتصميم وحجز دعوة (${draft.groomAr} و ${draft.brideAr}) على الرابط: ${window.location.origin}/${reservationResult.slug}`
                       )}`}
                       target="_blank"
@@ -1281,7 +1532,7 @@ export const StudioPage: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleSubmitReservation} className="space-y-5">
+                <form onSubmit={handleSubmitReservation} noValidate className="space-y-5">
                   {/* Natural Live Card Preview on Mobile */}
                   <div className="lg:hidden">{mobileCardPreview}</div>
 
@@ -1385,19 +1636,21 @@ export const StudioPage: React.FC = () => {
         </aside>
       </div>
 
-      {/* Mobile Floating Live Preview Button (Thumb Zone) */}
-      <div className="fixed inset-x-0 bottom-4 z-30 flex justify-center px-4 lg:hidden pointer-events-none">
-        <button
-          type="button"
-          onClick={() => setMobilePreviewOpen(true)}
-          className="pointer-events-auto inline-flex min-h-[48px] items-center gap-2 rounded-full bg-[#3b1230] px-6 py-3 text-sm font-extrabold text-white shadow-xl border border-[#c99a5c]/50"
-        >
-          <Smartphone className="h-4 w-4 text-[#e7c48a]" />
-          <span>شاهد المعاينة المباشرة</span>
-        </button>
-      </div>
+      {/* Mobile Floating Live Preview Button (Hidden while typing so it never covers inputs) */}
+      {!isTyping && (
+        <div className="fixed inset-x-0 bottom-3 z-30 flex justify-center px-4 lg:hidden pointer-events-none">
+          <button
+            type="button"
+            onClick={() => setMobilePreviewOpen(true)}
+            className="pointer-events-auto inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[#3b1230] px-5 py-2.5 text-xs font-extrabold text-white shadow-xl border border-[#c99a5c]/50"
+          >
+            <Smartphone className="h-4 w-4 text-[#e7c48a]" />
+            <span>شاهد المعاينة المباشرة</span>
+          </button>
+        </div>
+      )}
 
-      {/* Mobile Live Phone Preview Modal */}
+      {/* Mobile Live Phone Preview Modal (Full Summary: Hero + Schedule + Photos + RSVP) */}
       {mobilePreviewOpen &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -1405,20 +1658,134 @@ export const StudioPage: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-label="المعاينة المباشرة للدعوة"
-            className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-black/80 p-4 overflow-y-auto"
+            className="fixed inset-0 z-[100] flex flex-col items-center bg-black/80 p-4 overflow-y-auto"
             onClick={() => setMobilePreviewOpen(false)}
           >
-            <button
-              type="button"
-              aria-label="إغلاق المعاينة"
-              onClick={() => setMobilePreviewOpen(false)}
-              className="mb-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-white px-5 py-2 text-xs font-extrabold text-[#3b1230] shadow-lg"
+            <div
+              className="sticky top-0 z-10 mb-3 flex w-full max-w-[380px] items-center justify-between gap-2"
+              onClick={(e) => e.stopPropagation()}
             >
-              <X className="h-4 w-4" />
-              <span>إغلاق والعودة للتعديل</span>
-            </button>
-            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[360px]">
+              <button
+                type="button"
+                aria-label="إغلاق المعاينة"
+                onClick={() => setMobilePreviewOpen(false)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-extrabold text-[#3b1230] shadow-lg"
+              >
+                <X className="h-4 w-4" />
+                <span>إغلاق</span>
+              </button>
+              <button
+                type="button"
+                onClick={openFullPreview}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] px-4 py-1.5 text-xs font-extrabold text-[#2c1a24] shadow-lg"
+              >
+                <Eye className="h-4 w-4" />
+                <span>معاينة تفاعلية كاملة</span>
+              </button>
+            </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[380px] space-y-3 pb-6"
+              dir="rtl"
+            >
               {mobileCardPreview}
+
+              {draft.schedule.some((s) => s.titleAr.trim()) && (
+                <div
+                  className="rounded-2xl border p-4 space-y-2"
+                  style={{
+                    backgroundColor: activeTheme.surface,
+                    borderColor: activeTheme.border,
+                    color: activeTheme.text,
+                  }}
+                >
+                  <p className="text-xs font-extrabold" style={{ color: activeTheme.accent }}>
+                    برنامج اليوم
+                  </p>
+                  <div className="space-y-1.5">
+                    {draft.schedule
+                      .filter((s) => s.titleAr.trim())
+                      .map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                          style={{
+                            backgroundColor: activeTheme.surfaceAlt,
+                            borderColor: activeTheme.border,
+                          }}
+                        >
+                          <span className="font-semibold">{item.titleAr}</span>
+                          <span className="shrink-0 font-bold" style={{ color: activeTheme.accent }}>
+                            {item.time}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {draft.photos.length > 0 && (
+                <div
+                  className="rounded-2xl border p-4 space-y-2"
+                  style={{
+                    backgroundColor: activeTheme.surface,
+                    borderColor: activeTheme.border,
+                    color: activeTheme.text,
+                  }}
+                >
+                  <p className="text-xs font-extrabold" style={{ color: activeTheme.accent }}>
+                    ألبوم الصور ({draft.photos.length})
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {draft.photos.slice(0, 6).map((src, i) => (
+                      <div
+                        key={i}
+                        className="aspect-square overflow-hidden rounded-xl border"
+                        style={{ borderColor: activeTheme.border }}
+                      >
+                        <img src={src} alt={`معاينة ${i + 1}`} className="h-full w-full object-cover" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div
+                className="rounded-2xl border p-4 text-center space-y-2"
+                style={{
+                  backgroundColor: activeTheme.surface,
+                  borderColor: activeTheme.border,
+                  color: activeTheme.text,
+                }}
+              >
+                <p className="text-xs font-extrabold" style={{ color: activeTheme.accent }}>
+                  الأقسام التفاعلية
+                </p>
+                <div className="flex flex-wrap justify-center gap-2 text-[11px] font-bold">
+                  {draft.features.rsvp && (
+                    <span
+                      className="rounded-full border px-3 py-1"
+                      style={{
+                        backgroundColor: activeTheme.surfaceAlt,
+                        borderColor: activeTheme.border,
+                      }}
+                    >
+                      تأكيد الحضور (RSVP)
+                    </span>
+                  )}
+                  {draft.features.wishes && (
+                    <span
+                      className="rounded-full border px-3 py-1"
+                      style={{
+                        backgroundColor: activeTheme.surfaceAlt,
+                        borderColor: activeTheme.border,
+                      }}
+                    >
+                      دفتر التهاني
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </div>,
           document.body

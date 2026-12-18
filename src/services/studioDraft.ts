@@ -27,7 +27,9 @@ export interface StudioDraft {
   mapsUrl: string;
   aqedMapsUrl: string;
   aqedVenueAr: string;
+  aqedVenueEn: string;
   aqedTimeAr: string;
+  aqedTimeEn: string;
   welcomeAr: string;
   welcomeEn: string;
   theme: ThemeId;
@@ -47,22 +49,24 @@ export interface StudioDraft {
 const STORAGE_KEY = 'far7ty_studio_draft_v1';
 
 export const DEFAULT_STUDIO_DRAFT: StudioDraft = {
-  slug: 'ahmed-sara',
-  groomAr: 'أحمد',
-  groomEn: 'Ahmed',
-  brideAr: 'سارة',
-  brideEn: 'Sara',
-  dateISO: '2026-12-25T20:00',
-  timeDisplayAr: 'الجمعة ٢٥ ديسمبر ٢٠٢٦ · الساعة ٨:٠٠ مساءً',
-  timeDisplayEn: 'Friday, December 25, 2026 · 8:00 PM',
-  venueAr: 'قاعة الماسة — فندق النيل الملكي',
-  venueEn: 'Al Masa Ballroom — Royal Nile Hotel',
-  cityAr: 'القاهرة، مصر',
-  cityEn: 'Cairo, Egypt',
-  mapsUrl: 'https://maps.google.com/?q=30.0444,31.2357',
+  slug: '',
+  groomAr: '',
+  groomEn: '',
+  brideAr: '',
+  brideEn: '',
+  dateISO: '',
+  timeDisplayAr: '',
+  timeDisplayEn: '',
+  venueAr: '',
+  venueEn: '',
+  cityAr: '',
+  cityEn: '',
+  mapsUrl: '',
   aqedMapsUrl: '',
   aqedVenueAr: '',
+  aqedVenueEn: '',
   aqedTimeAr: '',
+  aqedTimeEn: '',
   welcomeAr: 'نتشرف بدعوتكم لحضور حفل زفافنا ومشاركتنا أجمل ليالي العمر، فرحتنا تكتمل بحضوركم',
   welcomeEn: 'Together with our families, we warmly invite you to share in our joy and celebrate our wedding day',
   theme: 'royal-gold',
@@ -73,15 +77,10 @@ export const DEFAULT_STUDIO_DRAFT: StudioDraft = {
   audioMode: 'preset',
   audioTrack: 'zaffah',
   schedule: [
-    { time: '07:30 م', titleAr: 'استقبال الضيوف والترحيب', titleEn: 'Guest Welcome & Reception' },
-    { time: '08:15 م', titleAr: 'الزفة ودخول العرسان', titleEn: 'Grand Entrance & Zaffa' },
-    { time: '09:30 م', titleAr: 'بوفيه العشاء', titleEn: 'Dinner Buffet' },
-    { time: '10:30 م', titleAr: 'الاحتفال والصور التذكارية', titleEn: 'Celebration & Photos' },
+    { time: '08:00 م', titleAr: 'الزفة ودخول العرسان', titleEn: 'Grand Entrance & Zaffa' },
+    { time: '09:00 م', titleAr: 'الحفلة والاحتفال', titleEn: 'Party & Celebration' },
   ],
-  guidelines: [
-    { textAr: 'يرجى تأكيد الحضور قبل موعد الحفل بـ 3 أيام', textEn: 'Please RSVP at least 3 days prior' },
-    { textAr: 'نتمنى لكم سهرة سعيدة وهادئة، اصطحاب الأطفال غير متاح', textEn: 'Adults-only celebration kindly appreciated' },
-  ],
+  guidelines: [],
   features: {
     rsvp: true,
     wishes: true,
@@ -90,6 +89,14 @@ export const DEFAULT_STUDIO_DRAFT: StudioDraft = {
   photos: [],
   whatsappContact: '',
 };
+
+export function buildVenueMapsUrl(mapsUrl: string, venue: string, city: string): string {
+  const explicit = mapsUrl.trim();
+  if (explicit) return explicit;
+  const query = [venue.trim(), city.trim()].filter(Boolean).join(' ');
+  if (!query) return '';
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
 
 export function loadStudioDraft(): StudioDraft {
   try {
@@ -143,25 +150,27 @@ export function draftToWeddingEvent(draft: StudioDraft): {
     audioTrack: draft.audioTrack,
     defaultLang: 'ar',
     couple: {
-      groomAr: draft.groomAr || DEFAULT_STUDIO_DRAFT.groomAr,
-      groomEn: draft.groomEn || draft.groomAr || DEFAULT_STUDIO_DRAFT.groomEn,
-      brideAr: draft.brideAr || DEFAULT_STUDIO_DRAFT.brideAr,
-      brideEn: draft.brideEn || draft.brideAr || DEFAULT_STUDIO_DRAFT.brideEn,
+      groomAr: draft.groomAr.trim(),
+      groomEn: draft.groomEn.trim() || draft.groomAr.trim(),
+      brideAr: draft.brideAr.trim(),
+      brideEn: draft.brideEn.trim() || draft.brideAr.trim(),
     },
     event: {
-      dateISO: draft.dateISO || DEFAULT_STUDIO_DRAFT.dateISO,
+      dateISO: draft.dateISO.trim(),
       timeDisplayAr: draft.timeDisplayAr || formatArabicDateTime(draft.dateISO),
       timeDisplayEn: draft.timeDisplayEn || formatEnglishDateTime(draft.dateISO),
-      venueAr: draft.venueAr || DEFAULT_STUDIO_DRAFT.venueAr,
-      venueEn: draft.venueEn || draft.venueAr || DEFAULT_STUDIO_DRAFT.venueEn,
-      cityAr: draft.cityAr || DEFAULT_STUDIO_DRAFT.cityAr,
-      cityEn: draft.cityEn || draft.cityAr || DEFAULT_STUDIO_DRAFT.cityEn,
-      mapsUrl: draft.mapsUrl,
-      aqedMapsUrl: draft.aqedMapsUrl,
-      aqedVenueAr: draft.aqedVenueAr,
-      aqedTimeAr: draft.aqedTimeAr,
-      welcomeAr: draft.welcomeAr || DEFAULT_STUDIO_DRAFT.welcomeAr,
-      welcomeEn: draft.welcomeEn || DEFAULT_STUDIO_DRAFT.welcomeEn,
+      venueAr: draft.venueAr.trim(),
+      venueEn: draft.venueEn.trim() || draft.venueAr.trim(),
+      cityAr: draft.cityAr.trim(),
+      cityEn: draft.cityEn.trim() || draft.cityAr.trim(),
+      mapsUrl: buildVenueMapsUrl(draft.mapsUrl, draft.venueAr, draft.cityAr),
+      aqedMapsUrl: draft.aqedMapsUrl.trim(),
+      aqedVenueAr: draft.aqedVenueAr.trim(),
+      aqedVenueEn: draft.aqedVenueEn.trim(),
+      aqedTimeAr: draft.aqedTimeAr.trim(),
+      aqedTimeEn: draft.aqedTimeEn.trim(),
+      welcomeAr: draft.welcomeAr.trim() || DEFAULT_STUDIO_DRAFT.welcomeAr,
+      welcomeEn: draft.welcomeEn.trim() || DEFAULT_STUDIO_DRAFT.welcomeEn,
     },
     schedule: draft.schedule,
     guidelines: draft.guidelines,

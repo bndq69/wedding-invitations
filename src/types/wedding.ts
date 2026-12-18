@@ -43,7 +43,9 @@ export interface EventDetails {
   mapsUrl: string;
   aqedMapsUrl?: string;
   aqedVenueAr?: string;
+  aqedVenueEn?: string;
   aqedTimeAr?: string;
+  aqedTimeEn?: string;
   welcomeAr: string;
   welcomeEn: string;
 }
@@ -82,6 +84,7 @@ export interface WeddingEvent {
   guidelines?: GuidelineItem[];
   features?: EventFeatures;
   whatsappContact?: string;
+  showInShowcase?: boolean;
   rsvpCount?: number;
   wishCount?: number;
   createdAt?: string;

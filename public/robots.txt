@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Allow: /studio
+Allow: /demo
+Disallow: /admin
+Disallow: /api/
+Disallow: /media/
+
+Sitemap: https://far7ty.islam-apps.workers.dev/sitemap.xml

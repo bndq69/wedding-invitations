@@ -2,10 +2,18 @@ import type { RsvpEntry, WeddingEvent, WeddingPhoto, WishEntry } from '../types/
 
 const base = import.meta.env.BASE_URL || '/';
 
+export const LANDING_PALETTE_COLORS = {
+  bg: '#3b1230',
+  surface: '#4c183e',
+  text: '#fbf6ee',
+  accent: '#e7c48a',
+};
+
 export const DEMO_EVENT: WeddingEvent = {
   slug: 'demo',
   status: 'active',
   theme: 'royal-gold',
+  customColors: LANDING_PALETTE_COLORS,
   nameFont: 'ruqaa',
   frameStyle: 'royal-gold',
   particleEffect: 'petals',
@@ -27,9 +35,11 @@ export const DEMO_EVENT: WeddingEvent = {
     cityAr: 'القاهرة، مصر',
     cityEn: 'Cairo, Egypt',
     mapsUrl: 'https://maps.google.com/?q=30.0444,31.2357',
-    aqedMapsUrl: 'https://maps.google.com/?q=30.0480,31.2400',
+    aqedMapsUrl: 'https://www.google.com/maps/search/?api=1&query=%D9%85%D8%B3%D8%AC%D8%AF%20%D8%A7%D9%84%D8%B4%D8%B1%D8%B7%D8%A9%20%D8%A7%D9%84%D8%AA%D8%AC%D9%85%D8%B9%20%D8%A7%D9%84%D8%AE%D8%A7%D9%85%D8%B3',
     aqedVenueAr: 'مسجد الشرطة — التجمع الخامس',
+    aqedVenueEn: 'Al-Shorta Mosque — Fifth Settlement',
     aqedTimeAr: 'العصر · ٤:٠٠ مساءً',
+    aqedTimeEn: '4:00 PM',
     welcomeAr: 'نتشرف بدعوتكم لحضور حفل زفافنا ومشاركتنا أجمل ليالي العمر، فرحتنا تكتمل بحضوركم',
     welcomeEn: 'Together with our families, we warmly invite you to share in our joy and celebrate our wedding day',
   },

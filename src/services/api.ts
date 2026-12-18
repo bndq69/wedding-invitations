@@ -20,6 +20,8 @@ import type {
 export interface PublicConfig {
   instapayNumber: string;
   whatsappNumber: string;
+  demoTheme?: ThemeId;
+  demoCustomColors?: CustomColors | null;
 }
 
 export interface ReservationPayload {
@@ -304,4 +306,68 @@ export async function deleteAdminEvent(slug: string, token: string): Promise<voi
     method: 'DELETE',
     headers: authHeaders(token),
   });
+}
+
+export interface AdminVisitStats {
+  totalViews: number;
+  todayViews: number;
+  homeViews: number;
+  studioViews: number;
+  demoViews: number;
+  eventViews: number;
+}
+
+export async function updateAdminSettings(
+  payload: { demoTheme: ThemeId; demoCustomColors: CustomColors | null },
+  token: string
+): Promise<void> {
+  await requestJson('/api/admin/settings', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders(token),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminStats(token: string): Promise<AdminVisitStats> {
+  return requestJson<AdminVisitStats>('/api/admin/stats', {
+    headers: authHeaders(token),
+  });
+}
+
+export interface ShowcaseCard {
+  slug: string;
+  theme: ThemeId;
+  customColors?: CustomColors | null;
+  nameFont?: NameFont;
+  frameStyle?: ThemeId;
+  groomAr: string;
+  brideAr: string;
+  dateISO: string;
+  venueAr: string;
+  cityAr: string;
+}
+
+export async function getShowcaseItems(): Promise<ShowcaseCard[]> {
+  try {
+    const res = await requestJson<{ items: ShowcaseCard[] }>('/api/showcase');
+    return Array.isArray(res.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function trackPageView(pageKey: string): Promise<void> {
+  try {
+    await fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pageKey }),
+      keepalive: true,
+    });
+  } catch {
+    // Non-critical analytics beacon
+  }
 }

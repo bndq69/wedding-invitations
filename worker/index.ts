@@ -7,9 +7,15 @@ import {
   verifySessionToken,
   type SessionPayload,
 } from './auth';
+import { isPushConfigured, notifyAdminPush, notifyCouplePush, notifyGuestPush } from './push';
 
 // Uses global `Env` generated in worker-configuration.d.ts (`npm run cf-typegen`)
-type WorkerEnv = Env & { BUCKET?: R2Bucket };
+type WorkerEnv = Env & {
+  BUCKET?: R2Bucket;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+};
 
 const RESERVED_SLUGS = new Set([
   'admin',
@@ -23,7 +29,63 @@ const RESERVED_SLUGS = new Set([
   'static',
 ]);
 
+// Lightweight per-isolate rate limiter (zero external dependencies, Free-Tier safe)
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(request: Request, bucket: string, limit: number, windowMs: number): boolean {
+  const ip =
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('X-Forwarded-For')?.split(',')[0].trim() ||
+    'unknown';
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const current = rateBuckets.get(key);
+  if (!current || now >= current.resetAt) {
+    if (rateBuckets.size > 2000) {
+      for (const [k, v] of rateBuckets) {
+        if (now >= v.resetAt) rateBuckets.delete(k);
+      }
+    }
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (current.count >= limit) return false;
+  current.count += 1;
+  return true;
+}
+
+function getTodayUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function sanitizePageKey(raw: string): string | null {
+  const key = raw.trim().toLowerCase();
+  if (key === 'home' || key === 'studio' || key === 'demo') return key;
+  const match = key.match(/^event:([a-z0-9][a-z0-9-]{1,48}[a-z0-9])$/);
+  if (match && !RESERVED_SLUGS.has(match[1])) return `event:${match[1]}`;
+  return null;
+}
+
 const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/;
+
+const ALLOWED_PHOTO_TYPES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+const ALLOWED_AUDIO_TYPES: Record<string, string> = {
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/webm': 'webm',
+};
 
 interface EventRow {
   slug: string;
@@ -43,6 +105,7 @@ interface EventRow {
   features_json: string;
   whatsapp_contact: string | null;
   dashboard_password_hash: string;
+  show_in_showcase?: number;
   created_at: string;
   updated_at: string;
 }
@@ -53,6 +116,7 @@ function json(data: unknown, status = 200, extraHeaders?: Record<string, string>
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
       ...extraHeaders,
     },
   });
@@ -91,6 +155,7 @@ function serializeEvent(row: EventRow, includePrivate = false) {
     return {
       ...base,
       whatsappContact: row.whatsapp_contact || '',
+      showInShowcase: row.show_in_showcase !== 0,
     };
   }
   return base;
@@ -119,7 +184,12 @@ function canManageSlug(session: SessionPayload | null, slug: string): boolean {
   return session.role === 'couple' && session.slug === slug;
 }
 
-async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Response> {
+async function handleApi(
+  request: Request,
+  env: WorkerEnv,
+  url: URL,
+  ctx: ExecutionContext
+): Promise<Response> {
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
@@ -127,10 +197,159 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     return json({ ok: true });
   }
 
+  // Public portfolio showcase: outer card fields ONLY for archived events opted in
+  if (method === 'GET' && path === '/api/showcase') {
+    try {
+      const { results } = await env.DB.prepare(
+        `SELECT slug, theme, custom_colors_json, name_font, frame_style, couple_json, event_json
+         FROM events
+         WHERE status = 'archived' AND COALESCE(show_in_showcase, 1) = 1
+         ORDER BY updated_at DESC
+         LIMIT 12`
+      ).all<{
+        slug: string;
+        theme: string;
+        custom_colors_json: string | null;
+        name_font: string;
+        frame_style: string;
+        couple_json: string;
+        event_json: string;
+      }>();
+
+      return json({
+        items: results.map((r) => {
+          const couple = parseJsonSafe<{ groomAr?: string; brideAr?: string }>(r.couple_json, {});
+          const eventData = parseJsonSafe<{
+            dateISO?: string;
+            venueAr?: string;
+            cityAr?: string;
+          }>(r.event_json, {});
+          return {
+            slug: r.slug,
+            theme: r.theme,
+            customColors: parseJsonSafe(r.custom_colors_json, null),
+            nameFont: r.name_font,
+            frameStyle: r.frame_style,
+            groomAr: couple.groomAr || '',
+            brideAr: couple.brideAr || '',
+            dateISO: eventData.dateISO || '',
+            venueAr: eventData.venueAr || '',
+            cityAr: eventData.cityAr || '',
+          };
+        }),
+      });
+    } catch {
+      return json({ items: [] });
+    }
+  }
+
+  // Public lightweight visit counter (daily aggregated)
+  if (method === 'POST' && path === '/api/track') {
+    if (!checkRateLimit(request, 'track', 60, 60_000)) {
+      return json({ ok: false }, 429);
+    }
+    const body = (await request.json().catch(() => null)) as { pageKey?: string } | null;
+    const pageKey = sanitizePageKey(String(body?.pageKey || ''));
+    if (!pageKey) return json({ error: 'Invalid pageKey' }, 400);
+
+    const today = getTodayUtcDate();
+    await env.DB.prepare(
+      `INSERT INTO site_visits (visit_date, page_key, views)
+       VALUES (?, ?, 1)
+       ON CONFLICT(visit_date, page_key) DO UPDATE SET views = views + 1`
+    )
+      .bind(today, pageKey)
+      .run()
+      .catch(() => undefined);
+
+    return json({ ok: true });
+  }
+
+  if (method === 'GET' && path === '/api/push/public-key') {
+    return json({
+      enabled: isPushConfigured(env),
+      publicKey: env.VAPID_PUBLIC_KEY || '',
+    });
+  }
+
+  if (method === 'POST' && path === '/api/push/subscribe') {
+    const session = await getSession(request, env);
+    if (!session) return json({ error: 'Unauthorized' }, 401);
+    if (!isPushConfigured(env)) {
+      return json({ error: 'الإشعارات غير مفعلة على الخادم حالياً' }, 503);
+    }
+
+    const body = (await request.json().catch(() => null)) as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+    } | null;
+    const endpoint = String(body?.endpoint || '').trim();
+    const p256dh = String(body?.keys?.p256dh || '').trim();
+    const auth = String(body?.keys?.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+      return json({ error: 'Invalid push subscription' }, 400);
+    }
+
+    const eventSlug = session.role === 'couple' ? session.slug || null : null;
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, role, event_slug)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         role = excluded.role,
+         event_slug = excluded.event_slug`
+    )
+      .bind(endpoint, p256dh, auth, session.role, eventSlug)
+      .run();
+
+    return json({ ok: true });
+  }
+
+  if (method === 'POST' && path === '/api/push/unsubscribe') {
+    const session = await getSession(request, env);
+    if (!session) return json({ error: 'Unauthorized' }, 401);
+
+    const body = (await request.json().catch(() => null)) as { endpoint?: string } | null;
+    const endpoint = String(body?.endpoint || '').trim();
+    if (!endpoint) return json({ error: 'Endpoint required' }, 400);
+
+    const eventSlug = session.role === 'couple' ? session.slug || null : null;
+    await env.DB.prepare(
+      'DELETE FROM push_subscriptions WHERE endpoint = ? AND role = ? AND event_slug IS ?'
+    )
+      .bind(endpoint, session.role, eventSlug)
+      .run();
+    return json({ ok: true });
+  }
+
   if (method === 'GET' && path === '/api/config') {
+    let demoTheme = 'royal-gold';
+    let demoCustomColors: Record<string, string> | null = {
+      bg: '#3b1230',
+      surface: '#4c183e',
+      text: '#fbf6ee',
+      accent: '#e7c48a',
+    };
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT key, value FROM site_settings WHERE key IN ('demo_theme', 'demo_custom_colors')"
+      ).all<{ key: string; value: string }>();
+      for (const row of results) {
+        if (row.key === 'demo_theme' && row.value) demoTheme = row.value;
+        if (row.key === 'demo_custom_colors') {
+          demoCustomColors =
+            row.value === 'null' ? null : parseJsonSafe<Record<string, string> | null>(row.value, null);
+        }
+      }
+    } catch {
+      // Fallback to defaults if migration not yet applied
+    }
     return json({
       instapayNumber: env.INSTAPAY_NUMBER || '',
       whatsappNumber: env.WHATSAPP_NUMBER || '',
+      demoTheme,
+      demoCustomColors,
     });
   }
 
@@ -147,6 +366,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
   }
 
   if (method === 'POST' && path === '/api/reservations') {
+    if (!checkRateLimit(request, 'reservations', 5, 10 * 60_000)) {
+      return json({ error: 'محاولات كثيرة، يرجى المحاولة بعد قليل.' }, 429);
+    }
     if (!env.SESSION_SECRET) {
       return json({ error: 'Server auth is not configured' }, 500);
     }
@@ -227,11 +449,22 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       .run();
 
     const token = await signSessionToken({ role: 'couple', slug }, env.SESSION_SECRET);
+    ctx.waitUntil(
+      notifyAdminPush(env, {
+        title: 'حجز دعوة جديد',
+        body: `${couple.groomAr} و ${couple.brideAr} (/${slug})`,
+        url: '/admin',
+        tag: `reservation-${slug}`,
+      })
+    );
     return json({ ok: true, slug, status: 'pending', token }, 201);
   }
 
   // Admin Login
   if (method === 'POST' && path === '/api/admin/login') {
+    if (!checkRateLimit(request, 'admin-login', 10, 60_000)) {
+      return json({ error: 'محاولات دخول كثيرة، انتظر دقيقة وحاول مجدداً.' }, 429);
+    }
     if (!env.ADMIN_PASSWORD || !env.SESSION_SECRET) {
       return json({ error: 'Admin credentials not configured' }, 500);
     }
@@ -247,6 +480,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
   // Couple Login
   if (method === 'POST' && path === '/api/couple/login') {
+    if (!checkRateLimit(request, 'couple-login', 15, 60_000)) {
+      return json({ error: 'محاولات دخول كثيرة، انتظر دقيقة وحاول مجدداً.' }, 429);
+    }
     if (!env.SESSION_SECRET) {
       return json({ error: 'Server auth not configured' }, 500);
     }
@@ -271,6 +507,108 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     const token = await signSessionToken({ role: 'couple', slug }, env.SESSION_SECRET);
     return json({ ok: true, slug, token });
+  }
+
+  // Admin: update global platform settings (demo theme)
+  if (method === 'PATCH' && path === '/api/admin/settings') {
+    const session = await getSession(request, env);
+    if (!session || session.role !== 'admin') return json({ error: 'Unauthorized' }, 401);
+
+    const body = (await request.json().catch(() => null)) as {
+      demoTheme?: string;
+      demoCustomColors?: Record<string, string> | null;
+    } | null;
+    if (!body) return json({ error: 'Invalid JSON body' }, 400);
+
+    const allowedThemes = new Set([
+      'royal-gold',
+      'floral-classic',
+      'modern-minimal',
+      'islamic-ornament',
+      'boho-terracotta',
+      'midnight-romance',
+    ]);
+    const nextTheme =
+      typeof body.demoTheme === 'string' && allowedThemes.has(body.demoTheme)
+        ? body.demoTheme
+        : 'royal-gold';
+    const nextCustomColors =
+      body.demoCustomColors && typeof body.demoCustomColors === 'object'
+        ? JSON.stringify(body.demoCustomColors)
+        : 'null';
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO site_settings (key, value, updated_at)
+         VALUES ('demo_theme', ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      ).bind(nextTheme),
+      env.DB.prepare(
+        `INSERT INTO site_settings (key, value, updated_at)
+         VALUES ('demo_custom_colors', ?, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+      ).bind(nextCustomColors),
+    ]);
+
+    return json({
+      ok: true,
+      demoTheme: nextTheme,
+      demoCustomColors: nextCustomColors === 'null' ? null : JSON.parse(nextCustomColors),
+    });
+  }
+
+  // Admin: visit stats summary
+  if (method === 'GET' && path === '/api/admin/stats') {
+    const session = await getSession(request, env);
+    if (!session || session.role !== 'admin') return json({ error: 'Unauthorized' }, 401);
+
+    const today = getTodayUtcDate();
+    try {
+      const [totalsRow, todayRow, byKeyRes] = await Promise.all([
+        env.DB.prepare('SELECT COALESCE(SUM(views), 0) AS total FROM site_visits').first<{
+          total: number;
+        }>(),
+        env.DB.prepare(
+          'SELECT COALESCE(SUM(views), 0) AS total FROM site_visits WHERE visit_date = ?'
+        )
+          .bind(today)
+          .first<{ total: number }>(),
+        env.DB.prepare(
+          `SELECT page_key, SUM(views) AS views
+           FROM site_visits
+           GROUP BY page_key`
+        ).all<{ page_key: string; views: number }>(),
+      ]);
+
+      let homeViews = 0;
+      let studioViews = 0;
+      let demoViews = 0;
+      let eventViews = 0;
+      for (const row of byKeyRes.results) {
+        if (row.page_key === 'home') homeViews += row.views;
+        else if (row.page_key === 'studio') studioViews += row.views;
+        else if (row.page_key === 'demo') demoViews += row.views;
+        else if (row.page_key.startsWith('event:')) eventViews += row.views;
+      }
+
+      return json({
+        totalViews: Number(totalsRow?.total || 0),
+        todayViews: Number(todayRow?.total || 0),
+        homeViews,
+        studioViews,
+        demoViews,
+        eventViews,
+      });
+    } catch {
+      return json({
+        totalViews: 0,
+        todayViews: 0,
+        homeViews: 0,
+        studioViews: 0,
+        demoViews: 0,
+        eventViews: 0,
+      });
+    }
   }
 
   // Admin: list all events
@@ -321,6 +659,13 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           ? await hashPassword(body.dashboardPassword)
           : existing.dashboard_password_hash;
 
+      const nextShowInShowcase =
+        typeof body.showInShowcase === 'boolean'
+          ? body.showInShowcase
+            ? 1
+            : 0
+          : existing.show_in_showcase ?? 1;
+
       await env.DB.prepare(
         `UPDATE events SET
           status = ?,
@@ -330,6 +675,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
           schedule_json = ?,
           guidelines_json = ?,
           dashboard_password_hash = ?,
+          show_in_showcase = ?,
           updated_at = datetime('now')
          WHERE slug = ?`
       )
@@ -343,11 +689,12 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
             ? JSON.stringify(body.guidelines)
             : existing.guidelines_json,
           nextPasswordHash,
+          nextShowInShowcase,
           slug
         )
         .run();
 
-      return json({ ok: true, slug, status: nextStatus });
+      return json({ ok: true, slug, status: nextStatus, showInShowcase: nextShowInShowcase === 1 });
     }
 
     if (method === 'DELETE') {
@@ -579,7 +926,21 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     const kind = url.searchParams.get('kind') === 'audio' ? 'audio' : 'photo';
     const order = Number(url.searchParams.get('order') || '0');
-    const contentType = request.headers.get('Content-Type') || 'application/octet-stream';
+    const rawContentType = request.headers.get('Content-Type') || '';
+    const contentType = rawContentType.split(';')[0].trim().toLowerCase();
+    const allowedMap = kind === 'audio' ? ALLOWED_AUDIO_TYPES : ALLOWED_PHOTO_TYPES;
+    const ext = allowedMap[contentType];
+    if (!ext) {
+      return json(
+        {
+          error:
+            kind === 'audio'
+              ? 'صيغة الملف الصوتي غير مدعومة (المسموح: MP3, OGG, WAV, M4A, AAC, WebM)'
+              : 'صيغة الصورة غير مدعومة (المسموح: JPEG, PNG, WebP)',
+        },
+        415
+      );
+    }
     const contentLength = Number(request.headers.get('Content-Length') || '0');
 
     const maxBytes = env.BUCKET
@@ -603,17 +964,6 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
 
     const id = crypto.randomUUID();
-    const ext = contentType.includes('webp')
-      ? 'webp'
-      : contentType.includes('png')
-        ? 'png'
-        : contentType.includes('mpeg') || contentType.includes('mp3')
-          ? 'mp3'
-          : contentType.includes('ogg')
-            ? 'ogg'
-            : kind === 'audio'
-              ? 'mp3'
-              : 'jpg';
     const key = `${slug}/${kind}-${id}.${ext}`;
 
     if (env.BUCKET) {
@@ -748,9 +1098,53 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     });
   }
 
+  // Public guest day-before reminder subscription
+  const guestReminderMatch = path.match(/^\/api\/events\/([a-z0-9-]+)\/reminder-subscribe$/);
+  if (method === 'POST' && guestReminderMatch) {
+    const slug = guestReminderMatch[1];
+    if (!isPushConfigured(env)) {
+      return json({ error: 'الإشعارات غير مفعلة على الخادم حالياً' }, 503);
+    }
+
+    const eventRow = await env.DB.prepare('SELECT status FROM events WHERE slug = ? LIMIT 1')
+      .bind(slug)
+      .first<{ status: string }>();
+    if (!eventRow || eventRow.status !== 'active') {
+      return json({ error: 'الدعوة غير مفعلة حالياً' }, 403);
+    }
+
+    const body = (await request.json().catch(() => null)) as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+    } | null;
+    const endpoint = String(body?.endpoint || '').trim();
+    const p256dh = String(body?.keys?.p256dh || '').trim();
+    const auth = String(body?.keys?.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+      return json({ error: 'Invalid push subscription' }, 400);
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, role, event_slug)
+       VALUES (?, ?, ?, 'guest', ?)
+       ON CONFLICT(endpoint) DO UPDATE SET
+         p256dh = excluded.p256dh,
+         auth = excluded.auth,
+         role = excluded.role,
+         event_slug = excluded.event_slug`
+    )
+      .bind(endpoint, p256dh, auth, slug)
+      .run();
+
+    return json({ ok: true });
+  }
+
   // Public RSVP submission
   const rsvpMatch = path.match(/^\/api\/events\/([a-z0-9-]+)\/rsvp$/);
   if (method === 'POST' && rsvpMatch) {
+    if (!checkRateLimit(request, 'rsvp', 20, 5 * 60_000)) {
+      return json({ error: 'محاولات كثيرة، يرجى المحاولة بعد قليل.' }, 429);
+    }
     const slug = rsvpMatch[1];
     const eventRow = await env.DB.prepare('SELECT status FROM events WHERE slug = ? LIMIT 1')
       .bind(slug)
@@ -783,12 +1177,27 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       .bind(id, slug, guestName.slice(0, 120), attendance, companions, note)
       .run();
 
+    ctx.waitUntil(
+      notifyCouplePush(env, slug, {
+        title: 'تأكيد حضور جديد',
+        body:
+          attendance === 'attending'
+            ? `${guestName.slice(0, 80)} سيحضر${companions > 0 ? ` (+${companions})` : ''}`
+            : `${guestName.slice(0, 80)} اعتذر عن الحضور`,
+        url: `/${slug}/dashboard`,
+        tag: `rsvp-${slug}`,
+      })
+    );
+
     return json({ ok: true, id }, 201);
   }
 
   // Public Wish submission
   const wishSubmitMatch = path.match(/^\/api\/events\/([a-z0-9-]+)\/wishes$/);
   if (method === 'POST' && wishSubmitMatch) {
+    if (!checkRateLimit(request, 'wishes', 20, 5 * 60_000)) {
+      return json({ error: 'محاولات كثيرة، يرجى المحاولة بعد قليل.' }, 429);
+    }
     const slug = wishSubmitMatch[1];
     const eventRow = await env.DB.prepare('SELECT status FROM events WHERE slug = ? LIMIT 1')
       .bind(slug)
@@ -814,6 +1223,15 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     )
       .bind(id, slug, guestName, message)
       .run();
+
+    ctx.waitUntil(
+      notifyCouplePush(env, slug, {
+        title: 'تهنئة جديدة',
+        body: `${guestName}: ${message.slice(0, 80)}`,
+        url: `/${slug}/dashboard`,
+        tag: `wish-${slug}`,
+      })
+    );
 
     return json(
       {
@@ -851,6 +1269,7 @@ async function handleMedia(request: Request, env: WorkerEnv, url: URL): Promise<
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    headers.set('X-Content-Type-Options', 'nosniff');
     return new Response(request.method === 'HEAD' ? null : object.body, { headers });
   }
 
@@ -872,21 +1291,145 @@ async function handleMedia(request: Request, env: WorkerEnv, url: URL): Promise<
   const headers = new Headers({
     'Content-Type': row.content_type || 'application/octet-stream',
     'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
   });
   return new Response(request.method === 'HEAD' ? null : bytes, { headers });
 }
 
+async function sendDayBeforeReminders(env: WorkerEnv): Promise<void> {
+  if (!isPushConfigured(env)) return;
+
+  const { results } = await env.DB.prepare(
+    `SELECT slug, couple_json, event_json
+     FROM events
+     WHERE status = 'active' AND reminder_sent_at IS NULL`
+  ).all<{ slug: string; couple_json: string; event_json: string }>();
+
+  const now = Date.now();
+  const minAheadMs = 6 * 60 * 60 * 1000;
+  const maxAheadMs = 36 * 60 * 60 * 1000;
+
+  for (const row of results) {
+    const couple = parseJsonSafe<{ groomAr?: string; brideAr?: string }>(row.couple_json, {});
+    const eventData = parseJsonSafe<{
+      dateISO?: string;
+      venueAr?: string;
+      timeDisplayAr?: string;
+    }>(row.event_json, {});
+
+    if (!eventData.dateISO) continue;
+    const eventMs = new Date(eventData.dateISO).getTime();
+    if (!Number.isFinite(eventMs)) continue;
+
+    const delta = eventMs - now;
+    if (delta >= minAheadMs && delta <= maxAheadMs) {
+      const coupleNames =
+        couple.groomAr && couple.brideAr ? `${couple.groomAr} و ${couple.brideAr}` : 'العرسان';
+      const venuePart = eventData.venueAr ? ` — ${eventData.venueAr}` : '';
+      const timePart = eventData.timeDisplayAr ? ` (${eventData.timeDisplayAr})` : '';
+
+      await notifyGuestPush(env, row.slug, {
+        title: `تذكير: فرح ${coupleNames} بكرة!`,
+        body: `لا تنسوا الموعد${venuePart}${timePart}`,
+        url: `/${row.slug}`,
+        tag: `reminder-${row.slug}`,
+      });
+
+      await env.DB.prepare(
+        "UPDATE events SET reminder_sent_at = datetime('now') WHERE slug = ?"
+      )
+        .bind(row.slug)
+        .run();
+    }
+  }
+}
+
+async function processPostWeddingLifecycle(env: WorkerEnv): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT slug, couple_json, event_json, archive_reminder_sent_at
+     FROM events
+     WHERE status = 'active'`
+  ).all<{
+    slug: string;
+    couple_json: string;
+    event_json: string;
+    archive_reminder_sent_at: string | null;
+  }>();
+
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const archiveAfterMs = 7 * dayMs;
+
+  for (const row of results) {
+    const eventData = parseJsonSafe<{ dateISO?: string }>(row.event_json, {});
+    if (!eventData.dateISO) continue;
+    const eventMs = new Date(eventData.dateISO).getTime();
+    if (!Number.isFinite(eventMs)) continue;
+
+    const elapsed = now - eventMs;
+    if (elapsed >= archiveAfterMs) {
+      await env.DB.prepare(
+        "UPDATE events SET status = 'archived', updated_at = datetime('now') WHERE slug = ?"
+      )
+        .bind(row.slug)
+        .run();
+      continue;
+    }
+
+    // Send one reminder push notification during the 7-day grace period after the wedding
+    if (elapsed >= dayMs && !row.archive_reminder_sent_at && isPushConfigured(env)) {
+      const couple = parseJsonSafe<{ groomAr?: string; brideAr?: string }>(row.couple_json, {});
+      const coupleNames =
+        couple.groomAr && couple.brideAr ? `${couple.groomAr} و ${couple.brideAr}` : 'العرسان';
+      const daysLeft = Math.max(1, Math.ceil((archiveAfterMs - elapsed) / dayMs));
+
+      await notifyCouplePush(env, row.slug, {
+        title: `تذكير: احتفظوا بذكرى فرح ${coupleNames}`,
+        body: `متبقي ${daysLeft} يوم قبل أرشفة الدعوة تلقائياً — حمّلوا نسخة الذكرى أوفلاين من لوحة العرسان.`,
+        url: `/${row.slug}/dashboard`,
+        tag: `archive-reminder-${row.slug}`,
+      });
+
+      await env.DB.prepare(
+        "UPDATE events SET archive_reminder_sent_at = datetime('now') WHERE slug = ?"
+      )
+        .bind(row.slug)
+        .run();
+    }
+  }
+}
+
 export default {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith('/api/')) {
-      return handleApi(request, env, url);
+      return handleApi(request, env, url, ctx);
     }
     if (url.pathname.startsWith('/media/')) {
       return handleMedia(request, env, url);
     }
 
+    if (url.pathname === '/sw.js') {
+      const assetRes = await env.ASSETS.fetch(request);
+      const headers = new Headers(assetRes.headers);
+      headers.set('Content-Type', 'application/javascript; charset=utf-8');
+      headers.set('Cache-Control', 'no-cache');
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        headers,
+      });
+    }
+
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(_controller: ScheduledController, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      Promise.all([
+        sendDayBeforeReminders(env),
+        processPostWeddingLifecycle(env),
+      ])
+    );
   },
 };

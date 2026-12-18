@@ -65,6 +65,11 @@ export function buildIcsContent(wedding: WeddingEvent, lang: Language): string {
     `SUMMARY:${escapeIcsText(title)}`,
     `LOCATION:${escapeIcsText(location)}`,
     `DESCRIPTION:${escapeIcsText(description)}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-P1D',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(lang === 'ar' ? `تذكير غداً: ${title}` : `Tomorrow: ${title}`)}`,
+    'END:VALARM',
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');

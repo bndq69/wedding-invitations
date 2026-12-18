@@ -24,6 +24,15 @@ import { RsvpForm } from './RsvpForm';
 import { VenueSection } from './VenueSection';
 import { WishesWall } from './WishesWall';
 
+function formatScheduleTime(raw: string, isRtl: boolean): string {
+  if (isRtl || !raw) return raw;
+  const westernDigits = raw.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  return westernDigits
+    .replace(/\s*م\.?\s*$/i, ' PM')
+    .replace(/\s*ص\.?\s*$/i, ' AM')
+    .trim();
+}
+
 export const WeddingInvitationView: React.FC<{
   wedding: WeddingEvent;
   photos: WeddingPhoto[];
@@ -140,6 +149,30 @@ export const WeddingInvitationView: React.FC<{
     );
   }
 
+  if (wedding.status === 'archived') {
+    return (
+      <div
+        className="min-h-screen flex items-center justify-center p-6"
+        style={{ backgroundColor: theme.bg, color: theme.text, fontFamily: bodyFont }}
+      >
+        <div
+          className="max-w-md w-full rounded-2xl p-8 border text-center space-y-4"
+          style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+        >
+          <Heart className="w-10 h-10 mx-auto" style={{ color: theme.accent }} />
+          <h1 className="text-2xl font-bold" style={{ fontFamily: headingFont, color: theme.accent }}>
+            {groom} {t.and} {bride}
+          </h1>
+          <p className="text-sm leading-relaxed" style={{ color: theme.textMuted }}>
+            {isRtl
+              ? 'انتهت مناسبة هذا الفرح السعيد وتمت أرشفة الدعوة. بارك الله لهما وبارك عليهما وجمع بينهما في خير.'
+              : 'This wedding celebration has passed and the invitation has been archived. Wishing the couple a lifetime of happiness.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   const schedule = (wedding.schedule || []).filter((s) => s.titleAr?.trim());
   const guidelines = (wedding.guidelines || []).filter((g) => g.textAr?.trim());
   const showRsvp = wedding.features?.rsvp !== false;
@@ -225,7 +258,11 @@ export const WeddingInvitationView: React.FC<{
       >
         {/* Hero Card */}
         <section
-          className="relative overflow-hidden px-7 pt-14 pb-9 sm:px-12 sm:pt-14 sm:pb-12 border text-center animate-fade-up"
+          className={`relative overflow-hidden px-7 pb-9 sm:px-12 sm:pb-12 border text-center animate-fade-up ${
+            theme.ornamentKind === 'boho'
+              ? 'pt-20 sm:pt-20'
+              : 'pt-16 sm:pt-16'
+          }`}
           style={getHeroCardStyle(theme)}
         >
           <ThemeHeroCorners theme={theme} />
@@ -312,11 +349,12 @@ export const WeddingInvitationView: React.FC<{
                     {isRtl ? item.titleAr : item.titleEn || item.titleAr}
                   </span>
                   <span
+                    dir={isRtl ? undefined : 'ltr'}
                     className="inline-flex items-center gap-1.5 text-xs font-bold shrink-0"
                     style={{ color: theme.accent }}
                   >
                     <Clock className="w-3.5 h-3.5" />
-                    {item.time}
+                    {formatScheduleTime(item.time, isRtl)}
                   </span>
                 </div>
               ))}

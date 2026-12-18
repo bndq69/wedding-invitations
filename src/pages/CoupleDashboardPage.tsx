@@ -20,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import { CoupleEditSection } from '../components/dashboard/CoupleEditSection';
+import { PushToggleButton } from '../components/PushToggleButton';
 import { useLanguage } from '../contexts/LanguageContext';
 import { DEMO_EVENT, DEMO_PHOTOS, DEMO_RSVPS, DEMO_WISHES } from '../data/demoEvent';
 import {
@@ -31,6 +32,7 @@ import {
 import { THEMES } from '../themes/themes';
 import type { RsvpEntry, ThemeId, WeddingEvent, WeddingPhoto, WishEntry } from '../types/wedding';
 import { downloadOfflineHtmlSnapshot } from '../utils/offlineSnapshot';
+import { setRobotsNoIndex } from '../utils/seo';
 
 function getCoupleTokenKey(slug: string): string {
   return `far7ty_couple_token_${slug}`;
@@ -75,6 +77,10 @@ export const CoupleDashboardPage: React.FC<{ isDemo?: boolean }> = ({ isDemo = f
     document.title =
       lang === 'ar' ? `فرحتي — ${t.coupleDashboardTitle}` : `Far7ty — ${t.coupleDashboardTitle}`;
   }, [lang, t.coupleDashboardTitle]);
+
+  useEffect(() => {
+    return setRobotsNoIndex(true);
+  }, []);
 
   const loadProtectedData = useCallback(async (eventSlug: string, authToken: string) => {
     setLoadingData(true);
@@ -292,12 +298,38 @@ export const CoupleDashboardPage: React.FC<{ isDemo?: boolean }> = ({ isDemo = f
     >
       <header className="bg-[#2d0f25] border-b border-[#c99a5c]/25 px-4 py-4">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="space-y-1">
             <p className="text-xs text-[#e7c48a] font-semibold">{t.coupleDashboardTitle}</p>
-            <h1 className="text-xl sm:text-2xl font-bold text-white">{coupleTitle}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold text-white">{coupleTitle}</h1>
+              {!isDemo && (
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold border whitespace-nowrap ${
+                    wedding.status === 'active'
+                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                      : wedding.status === 'pending'
+                        ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                        : 'bg-slate-500/20 border-slate-400/40 text-slate-200'
+                  }`}
+                >
+                  {wedding.status === 'active'
+                    ? lang === 'ar'
+                      ? 'نشطة'
+                      : 'Active'
+                    : wedding.status === 'pending'
+                      ? lang === 'ar'
+                        ? 'في انتظار التفعيل'
+                        : 'Pending Activation'
+                      : lang === 'ar'
+                        ? 'مؤرشفة'
+                        : 'Archived'}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {!isDemo && token && <PushToggleButton token={token} variant="dark" />}
             <Link
               to={isDemo ? '/demo' : `/${wedding.slug}`}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold inline-flex items-center"
@@ -335,6 +367,84 @@ export const CoupleDashboardPage: React.FC<{ isDemo?: boolean }> = ({ isDemo = f
                 ? 'نموذج توضيحي للوحة العرسان — جربوا متابعة الحضور، إنشاء روابط بالاسم، تعديل تفاصيل الفرح والصور، وتنزيل بطاقة الذكرى أوفلاين.'
                 : 'Sample Couple Dashboard — try managing RSVPs, personalized links, editing wedding details/photos, and downloading the offline HTML keepsake.'}
             </span>
+          </div>
+        )}
+
+        {!isDemo && wedding.status === 'pending' && (
+          <div
+            role="status"
+            className="rounded-2xl bg-amber-500/15 border border-amber-400/40 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-amber-100"
+          >
+            <Heart className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              {lang === 'ar'
+                ? 'دعوتكم في انتظار التفعيل حالياً — يمكنكم تعديل التفاصيل والصور الآن، ولن تظهر الدعوة للضيوف إلا بعد تفعيلها من الإدارة.'
+                : 'Your invitation is currently pending activation — you can edit details and photos now, and guests will see it once activated by the admin.'}
+            </span>
+          </div>
+        )}
+
+        {!isDemo &&
+          wedding.status === 'active' &&
+          (() => {
+            const eventMs = new Date(wedding.event.dateISO).getTime();
+            const dayMs = 24 * 60 * 60 * 1000;
+            const elapsed = Number.isFinite(eventMs) ? Date.now() - eventMs : -1;
+            if (elapsed < 0 || elapsed >= 7 * dayMs) return null;
+            const daysLeft = Math.max(1, Math.ceil((7 * dayMs - elapsed) / dayMs));
+            return (
+              <div
+                role="status"
+                className="rounded-2xl bg-[#c99a5c]/20 border border-[#e7c48a]/50 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#fbf6ee]"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-extrabold text-[#e7c48a]">
+                    {lang === 'ar'
+                      ? `ألف مبروك! متبقي ${daysLeft} يوم قبل أرشفة الدعوة تلقائياً`
+                      : `Congratulations! ${daysLeft} day(s) left before automatic archiving`}
+                  </p>
+                  <p className="text-white/80 text-xs">
+                    {lang === 'ar'
+                      ? 'حمّلوا نسخة الذكرى أوفلاين (HTML) الآن لتحتفظوا ببيانات الفرح والصور والتهاني معكم للأبد.'
+                      : 'Download your offline HTML keepsake now to keep your wedding details, photos, and wishes forever.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportHtml}
+                  disabled={exportingHtml}
+                  className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-l from-[#c99a5c] to-[#e7c48a] text-[#2c1a24] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {exportingHtml
+                    ? lang === 'ar'
+                      ? 'جاري التجهيز...'
+                      : 'Preparing...'
+                    : lang === 'ar'
+                      ? 'تحميل نسخة الذكرى أوفلاين'
+                      : 'Download Offline Keepsake'}
+                </button>
+              </div>
+            );
+          })()}
+
+        {!isDemo && wedding.status === 'archived' && (
+          <div
+            role="status"
+            className="rounded-2xl bg-slate-500/20 border border-slate-400/40 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-slate-100"
+          >
+            <span>
+              {lang === 'ar'
+                ? 'تمت أرشفة هذه الدعوة بعد انتهاء مناسبة الفرح السعيد. لا تزال نسخة الذكرى متاحة للتحميل.'
+                : 'This invitation has been archived after the wedding celebration. Your offline keepsake is still available to download.'}
+            </span>
+            <button
+              type="button"
+              onClick={handleExportHtml}
+              disabled={exportingHtml}
+              className="shrink-0 min-h-[40px] px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              {lang === 'ar' ? 'تحميل الذكرى HTML' : 'Download HTML'}
+            </button>
           </div>
         )}
 

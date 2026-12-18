@@ -4,7 +4,7 @@
 - **Frontend**: React 19 + Vite 6 + TypeScript + Tailwind CSS v4 (`lucide-react`, `react-router-dom`)
 - **Backend / API / Hosting**: Cloudflare Workers + Workers Static Assets (`base: '/'` in `vite.config.ts`)
 - **Database**: Cloudflare D1 (SQLite) for events, schedules, guidelines, RSVPs, wishes, and reservations
-- **Media Storage**: Cloudflare R2 for compressed wedding photos and custom audio files (client-side compression via `src/utils/imageCompress.ts` before upload to stay within Workers Free `10ms` CPU limit)
+- **Media Storage**: Cloudflare D1 (`media_blobs` table from `migrations/0002_media_blobs.sql`) for compressed wedding photos and short audio on the Free Tier (optional Cloudflare R2 fallback via `env.BUCKET` supported in `worker/index.ts`; client-side compression via `src/utils/imageCompress.ts` before upload to stay within Workers Free `10ms` CPU limit)
 - **Repository**: GitHub (`.env`, `.env.local`, `.dev.vars` are gitignored; secrets stored via Cloudflare Workers Secrets)
 
 ## 2. Three-Layer Spec (Read Before Editing)

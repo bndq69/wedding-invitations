@@ -3,3 +3,7 @@ ADMIN_PASSWORD=change-me-strong-admin-password
 SESSION_SECRET=change-me-random-64-char-secret
 INSTAPAY_NUMBER=01069160401
 WHATSAPP_NUMBER=201069160401
+# Optional Web Push VAPID keys (for Admin & Couple push notifications)
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:admin@far7ty.app

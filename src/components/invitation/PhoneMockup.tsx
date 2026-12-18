@@ -31,7 +31,7 @@ export function MiniParticleOverlay({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-[2] overflow-hidden"
     >
       <style>{`
         @keyframes phoneParticleDrift {
@@ -233,7 +233,7 @@ export const PhoneMockup: React.FC<{
             }`}
             style={{ fontFamily: headingFont, color: accent }}
           >
-            {groomAr || 'أحمد'} و {brideAr || 'سارة'}
+            {groomAr || 'العريس'} و {brideAr || 'العروسة'}
           </h2>
 
           {theme ? (

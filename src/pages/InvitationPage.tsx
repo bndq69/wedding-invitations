@@ -4,6 +4,8 @@ import { Heart, Loader2 } from 'lucide-react';
 import { WeddingInvitationView } from '../components/invitation/WeddingInvitationView';
 import { useLanguage } from '../contexts/LanguageContext';
 import { getPublicEvent, submitRsvp, submitWish } from '../services/api';
+import { recordSessionVisit } from '../utils/trackVisit';
+import { setRobotsNoIndex } from '../utils/seo';
 import type {
   AttendanceChoice,
   WeddingEvent,
@@ -24,6 +26,11 @@ export const InvitationPage: React.FC = () => {
   const [wishes, setWishes] = useState<WishEntry[]>([]);
 
   useEffect(() => {
+    const cleanup = setRobotsNoIndex(true);
+    return cleanup;
+  }, []);
+
+  useEffect(() => {
     if (!slug) return;
     let active = true;
 
@@ -37,6 +44,7 @@ export const InvitationPage: React.FC = () => {
         setLang(res.event.defaultLang || 'ar');
         setPhotos(res.photos);
         setWishes(res.wishes);
+        recordSessionVisit(`event:${res.event.slug}`);
       } catch (err) {
         if (!active) return;
         const msg = err instanceof Error ? err.message : '';

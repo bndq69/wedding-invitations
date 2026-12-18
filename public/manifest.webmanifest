@@ -1,0 +1,20 @@
+{
+  "name": "فرحتي — دعوات زفاف إلكترونية تفاعلية",
+  "short_name": "فرحتي",
+  "description": "صمّم دعوة فرحك التفاعلية بنفسك وشوفها قبل الدفع.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf6ee",
+  "theme_color": "#3b1230",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

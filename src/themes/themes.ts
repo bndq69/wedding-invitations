@@ -199,12 +199,27 @@ export function resolveTheme(
   const fontCfg = nameFont ? NAME_FONT_MAP[nameFont] : null;
   const frameCfg = frameStyle ? THEMES[frameStyle] : null;
 
+  const bg = customColors?.bg || base.bg;
+  const surface = customColors?.surface || base.surface;
+  const text = customColors?.text || base.text;
+  const accent = customColors?.accent || base.accent;
+  const hasCustomSurface = Boolean(customColors?.bg || customColors?.surface);
+
   return {
     ...base,
-    bg: customColors?.bg || base.bg,
-    surface: customColors?.surface || base.surface,
-    text: customColors?.text || base.text,
-    accent: customColors?.accent || base.accent,
+    bg,
+    surface,
+    surfaceAlt: hasCustomSurface
+      ? `color-mix(in srgb, ${bg} 78%, ${surface} 22%)`
+      : base.surfaceAlt,
+    text,
+    textMuted: customColors?.text
+      ? `color-mix(in srgb, ${text} 74%, transparent)`
+      : base.textMuted,
+    accent,
+    border: customColors?.accent
+      ? `color-mix(in srgb, ${accent} 38%, transparent)`
+      : base.border,
     headingFontAr: fontCfg ? fontCfg.cssAr : base.headingFontAr,
     headingFontEn: fontCfg ? fontCfg.cssEn : base.headingFontEn,
     ornamentKind: frameCfg ? frameCfg.ornamentKind : base.ornamentKind,
