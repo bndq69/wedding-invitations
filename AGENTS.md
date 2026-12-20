@@ -2,10 +2,11 @@
 
 ## 1. Project Stack
 - **Frontend**: React 19 + Vite 6 + TypeScript + Tailwind CSS v4 (`lucide-react`, `react-router-dom`)
-- **Backend / API / Hosting**: Cloudflare Workers + Workers Static Assets (`base: '/'` in `vite.config.ts`)
-- **Database**: Cloudflare D1 (SQLite) for events, schedules, guidelines, RSVPs, wishes, and reservations
+- **Backend / API / Hosting**: Cloudflare Workers + Workers Static Assets (`base: '/'` in `vite.config.ts`, `run_worker_first: ["/api/*", "/media/*", "/sw.js"]`, daily Cron trigger `0 9 * * *` for guest reminders & auto-archive)
+- **Database**: Cloudflare D1 (`far7ty-db`, SQLite) with migrations `0001`–`0007`: events, schedules, guidelines, RSVPs, wishes, reservations, `media_blobs`, `push_subscriptions` (roles: `admin`, `couple`, `guest`), `site_visits`, and `site_settings`
 - **Media Storage**: Cloudflare D1 (`media_blobs` table from `migrations/0002_media_blobs.sql`) for compressed wedding photos and short audio on the Free Tier (optional Cloudflare R2 fallback via `env.BUCKET` supported in `worker/index.ts`; client-side compression via `src/utils/imageCompress.ts` before upload to stay within Workers Free `10ms` CPU limit)
-- **Repository**: GitHub (`.env`, `.env.local`, `.dev.vars` are gitignored; secrets stored via Cloudflare Workers Secrets)
+- **Notifications, PWA & Security**: Dependency-free Web Push (`worker/push.ts`, optional VAPID secrets), Service Worker (`public/sw.js`), Web App Manifest (`public/manifest.webmanifest`), security headers (`public/_headers`), and `noindex, nofollow` on private routes (`src/utils/seo.ts`)
+- **Repository**: GitHub (`.env`, `.env.local`, `.dev.vars` are gitignored; secrets stored via Cloudflare Workers Secrets — see `.dev.vars.example`)
 
 ## 2. Three-Layer Spec (Read Before Editing)
 1. **`AGENTS.md`** (this file): Workflow, stack rules, and verification commands.
@@ -27,6 +28,9 @@
 
 ## 5. Build & Verification Commands
 - Install: `npm install`
+- Local D1 migrations: `npm run db:migrate:local`
 - Dev: `npm run dev`
 - Build & Typecheck: `npm run build` (`tsc -b && vite build`)
 - Test: `npm test` (`vitest run`)
+- Worker Types: `npm run cf-typegen`
+- Deploy: `npm run deploy` (`npm run build && wrangler deploy`)
